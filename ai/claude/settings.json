@@ -6,7 +6,7 @@
   },
   "model": "opus",
   "fallbackModel": ["sonnet"],
-  "autoCompactWindow": 200000,
+  "autoCompactWindow": 400000,
   "statusLine": {
     "type": "command",
     "command": "bash ~/.claude/statusline-command.sh"
