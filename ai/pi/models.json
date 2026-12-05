@@ -52,6 +52,9 @@
         "deepseek/deepseek-v4-flash-0731": {
           "contextWindow": 272000
         },
+        "deepseek/deepseek-v4.1-flash-1017": {
+          "contextWindow": 272000
+        },
         "z-ai/glm-5.3": {
           "contextWindow": 272000
         }

@@ -54,6 +54,9 @@ models:
   or-flash:
     id: openrouter/deepseek/deepseek-v4-flash-0731
     context: conservative
+  or-flash-41:
+    id: openrouter/deepseek/deepseek-v4.1-flash-1017
+    context: conservative
   or-glm:
     id: openrouter/z-ai/glm-5.3
     context: conservative
@@ -107,8 +110,8 @@ profiles:
     enabled: [or-neon, or-sonnet, or-sol, or-luna, or-astra, or-fable-auto, or-opus, or-glm]
     defaultSubagent: [or-luna, high]
     researcher: [or-luna, max]
-    title: [or-flash, off]
-    progress: [or-flash, off]
+    title: [or-flash-41, off]
+    progress: [or-flash-41, off]
     agents:
       reviewer: [or-astra, xhigh]
       oracle: [or-fable-auto, xhigh]
