@@ -28,13 +28,19 @@
     },
     "openrouter": {
       "modelOverrides": {
-        "openai/gpt-6.1-sol": {
+        "google/gemini-4-neon": {
+          "contextWindow": 272000
+        },
+        "anthropic/claude-sonnet-5.5": {
+          "contextWindow": 272000
+        },
+        "openai/gpt-6.2-sol": {
+          "contextWindow": 272000
+        },
+        "openai/gpt-6.2-astra": {
           "contextWindow": 272000
         },
         "openai/gpt-6-luna": {
-          "contextWindow": 272000
-        },
-        "openai/gpt-6.1-sol-pro": {
           "contextWindow": 272000
         },
         "~anthropic/claude-fable-latest": {

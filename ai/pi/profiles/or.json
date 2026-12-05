@@ -1,11 +1,13 @@
 {
   "defaultProvider": "openrouter",
-  "defaultModel": "anthropic/claude-opus-5.5",
+  "defaultModel": "google/gemini-4-neon",
   "defaultThinkingLevel": "medium",
   "enabledModels": [
-    "openrouter/openai/gpt-6.1-sol",
+    "openrouter/google/gemini-4-neon",
+    "openrouter/anthropic/claude-sonnet-5.5",
+    "openrouter/openai/gpt-6.2-sol",
     "openrouter/openai/gpt-6-luna",
-    "openrouter/openai/gpt-6.1-sol-pro",
+    "openrouter/openai/gpt-6.2-astra",
     "openrouter/~anthropic/claude-fable-latest",
     "openrouter/anthropic/claude-opus-5.5",
     "openrouter/z-ai/glm-5.3"
@@ -13,30 +15,30 @@
   "subagents": {
     "defaultModel": "openrouter/openai/gpt-6-luna",
     "defaultProvider": "openrouter",
-    "defaultThinking": "max",
+    "defaultThinking": "high",
     "agentOverrides": {
       "researcher": {
         "model": "openrouter/openai/gpt-6-luna",
         "thinking": "max"
       },
       "reviewer": {
-        "model": "openrouter/anthropic/claude-opus-5.5",
+        "model": "openrouter/openai/gpt-6.2-astra",
         "thinking": "xhigh"
       },
       "oracle": {
-        "model": "openrouter/anthropic/claude-opus-5.5",
-        "thinking": "high"
+        "model": "openrouter/~anthropic/claude-fable-latest",
+        "thinking": "xhigh"
       },
       "explore": {
         "model": "openrouter/openai/gpt-6-luna",
-        "thinking": "low"
+        "thinking": "medium"
       },
       "executor": {
-        "model": "openrouter/openai/gpt-6-luna",
-        "thinking": "max"
+        "model": "openrouter/anthropic/claude-sonnet-5.5",
+        "thinking": "medium"
       },
       "verifier": {
-        "model": "openrouter/openai/gpt-6-luna",
+        "model": "openrouter/anthropic/claude-opus-5.5",
         "thinking": "high"
       },
       "pr-watcher": {
@@ -44,7 +46,7 @@
         "thinking": "low"
       },
       "thermo-nuclear-code-quality-review": {
-        "model": "openrouter/anthropic/claude-opus-5.5",
+        "model": "openrouter/~anthropic/claude-fable-latest",
         "thinking": "xhigh"
       }
     },
