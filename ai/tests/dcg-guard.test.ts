@@ -97,8 +97,18 @@ describe("local destructive target policy", () => {
     `trash ${home}/Downloads/disposable`,
     'echo "$dir"',
     'printf "%s" "$dir"; trash /tmp/pi-progress.literal',
+    "rg 'foo|rm' file.txt",
+    'git commit -m "avoid; rm foo"',
   ])("allows non-destructive or literal temp targets: %s", (command: string) => {
     expect(localDestructiveTargetDecision(command, home).deny).toBe(false);
+  });
+
+  test.each([
+    "trash ~",
+    "trash ~/.ssh",
+    'sh -c "rm file.txt"',
+  ])("blocks home-tilde protected targets and nested rm: %s", (command: string) => {
+    expect(localDestructiveTargetDecision(command, home).deny).toBe(true);
   });
 });
 
@@ -153,12 +163,29 @@ describe("local Bash integrity policy", () => {
     'sh -c "rg needle ../outside"',
     'env LC_ALL=C /bin/bash -lc "rg needle ../outside"',
     'eval "rg needle ../outside"',
-  ])("rejects shell bodies that could hide outside-root searches: %s", (command: string) => {
+  ])("rejects shell bodies that hide outside-root searches: %s", (command: string) => {
     const decision = localBashIntegrityDecision({ command }, cwd);
     expect(decision.deny).toBe(true);
-    expect(decision.reason).toContain("unsupported shell");
-    // A directory grant must not turn uninspectable shell code into an allowed command.
-    expect(localBashIntegrityDecision({ command }, cwd, ["/"]).deny).toBe(true);
+    expect(decision.reason).toContain("outside the session root");
+  });
+
+  test("expands home-relative search paths to accessPath for interactive approval", () => {
+    const decision = localBashIntegrityDecision({ command: "rg -n secret ~/outside" }, cwd);
+    expect(decision.deny).toBe(true);
+    expect(decision.accessPath).toBeDefined();
+    expect(decision.accessPath?.endsWith("/outside")).toBe(true);
+  });
+
+  test.each([
+    "if [ -f ai/README.md ]; then echo ok; fi",
+    "for f in ai/tests/*.ts; do echo \"$f\"; done",
+    "(echo a || echo b)",
+    'echo "$(date)"',
+    "time bun --version",
+    "! false",
+    "bash scripts/check.sh",
+  ])("allows ordinary shell control flow and substitutions without outside-root searches: %s", (command: string) => {
+    expect(localBashIntegrityDecision({ command }, cwd).deny).toBe(false);
   });
 
   test.each([
@@ -870,7 +897,91 @@ describe("dcg user approval", () => {
     expect(headless).toEqual(blocked);
   });
 
-  test("does not make non-Git dcg denials promptable", async () => {
+  test("allows literal ref checkout discard in owned worktrees and rejects dynamic refs", async () => {
+    const blocked = {
+      deny: true,
+      reason: "git checkout <ref> -- <path> overwrites working tree.",
+      ruleId: "core.git:checkout-ref-discard",
+    };
+    const allowed = await applyManagedCleanup(
+      blocked,
+      "git checkout origin/main -- internal/authority/http.go",
+      { hasUI: false, ui: { confirm: async () => false } },
+    );
+    expect(allowed.deny).toBe(false);
+
+    const dynamicRef = await applyManagedCleanup(
+      blocked,
+      'git checkout "$ref" -- internal/authority/http.go',
+      { hasUI: false, ui: { confirm: async () => false } },
+    );
+    expect(dynamicRef.deny).toBe(true);
+
+    const primary = await applyUserApproval(
+      blocked,
+      "git checkout origin/main -- internal/authority/http.go",
+      { hasUI: false, ui: { confirm: async () => false }, cwd: "/Users/example/project" },
+      undefined,
+      undefined,
+      ownership,
+      resolveTestCheckout,
+    );
+    expect(primary.deny).toBe(true);
+  });
+
+  test("prompts for interactive approval on indeterminate and non-critical heredoc blocks, not critical or filesystem rules", async () => {
+    const indeterminate = {
+      deny: true,
+      reason: "Safety evaluation could not finish [dcg:analysis_incomplete]",
+      source: "analysis_incomplete",
+    };
+    const heredoc = {
+      deny: true,
+      reason: "Unverified launcher [heredoc.shell:launcher-unverified]",
+      ruleId: "heredoc.shell:launcher-unverified",
+      severity: "high",
+    };
+    const critical = {
+      deny: true,
+      reason: "Catastrophic heredoc",
+      ruleId: "heredoc.posix:rm-rf-root",
+      severity: "critical",
+    };
+
+    expect(
+      (await applyUserApproval(indeterminate, "python3 -c 'print(1)'", {
+        hasUI: true,
+        ui: { confirm: async () => true },
+      })).deny,
+    ).toBe(false);
+    expect(
+      (await applyUserApproval(indeterminate, "python3 -c 'print(1)'", {
+        hasUI: false,
+        ui: { confirm: async () => true },
+      })).deny,
+    ).toBe(true);
+    expect(
+      (await applyUserApproval(heredoc, "ssh ps 'git status'", {
+        hasUI: true,
+        ui: { confirm: async () => true },
+      })).deny,
+    ).toBe(false);
+
+    let prompted = false;
+    const criticalResult = await applyUserApproval(critical, "sh -c 'rm -rf /'", {
+      hasUI: true,
+      ui: {
+        async confirm() {
+          prompted = true;
+          return true;
+        },
+      },
+    });
+    expect(criticalResult).toEqual(critical);
+    expect(prompted).toBe(false);
+  });
+
+  test("does not make filesystem dcg denials promptable", async () => {
     let prompted = false;
     const blocked = {
       deny: true,

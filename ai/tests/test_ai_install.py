@@ -192,6 +192,12 @@ class AiInstallTests(unittest.TestCase):
             (self.home / ".claude/agents/executor.md").read_text().split("---\n", 2)[1]
         )
         self.assertNotIn("disallowedTools", claude_executor)
+        pi_executor = self.load_yaml(
+            (self.home / ".pi/agent/agents/executor.md").read_text().split("---\n", 2)[1]
+        )
+        self.assertEqual("writer", pi_executor["acceptanceRole"])
+        self.assertIn("codemode", pi_executor["tools"])
+        self.assertIn("contact_supervisor", pi_executor["tools"])
         self.assertEqual(before, self.repository_status())
 
     def test_agent_definitions_preserve_unmanaged_output_paths(self) -> None:
@@ -418,7 +424,7 @@ class AiInstallTests(unittest.TestCase):
         self.assertEqual(
             [
                 "--exclude-tools",
-                "subagent,subagent_wait,subagent_supervisor",
+                "subagent,subagents_enable,bg_wait,subagent_supervisor,contact_supervisor",
                 "--continue",
             ],
             solo.stdout.splitlines(),
@@ -999,6 +1005,11 @@ esac
             settings["extensions"],
         )
         self.assertNotIn("extraExtensions", settings)
+        self.assertEqual(
+            {"tools": {"webSearch": {"enabled": False}}},
+            json.loads((self.home / ".pi/agent/web-search.json").read_text()),
+        )
+        self.assertFalse((self.home / ".pi/web-search.json").exists())
 
     def test_pr_review_gate_filters_noise_and_tracks_review_transitions(self) -> None:
         fake_bin = self.home / "fake-gate-bin"

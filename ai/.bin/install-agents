@@ -236,10 +236,14 @@ for source in "$source_dir"/*.md; do
 
   if ships "$source" pi; then
     pi_tools=$(field "$source" pi-tools)
+    pi_acceptance_role=$(field "$source" pi-acceptance-role)
     {
       printf '%s\n' '---'
       printf 'name: %s\n' "$role"
       printf 'description: %s\n' "$description"
+      if [ -n "$pi_acceptance_role" ]; then
+        printf 'acceptanceRole: %s\n' "$pi_acceptance_role"
+      fi
       if [ "$pi_tools" = none ]; then
         printf '%s\n' 'tools:'
       else

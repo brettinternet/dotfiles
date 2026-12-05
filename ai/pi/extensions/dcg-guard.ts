@@ -48,12 +48,25 @@ type ExtensionAPI = {
   ): void;
 };
 
-const DCG_BIN =
-  process.env.DCG_BIN ?? join(homedir(), ".local/share/mise/installs/github-dicklesworthstone-destructive-command-guard/latest/dcg");
+const DEFAULT_MISE_DCG = join(
+  homedir(),
+  ".local/share/mise/installs/github-dicklesworthstone-destructive-command-guard/latest/dcg",
+);
+function dcgBin(): string {
+  return process.env.DCG_BIN ?? (existsSync(DEFAULT_MISE_DCG) ? DEFAULT_MISE_DCG : "dcg");
+}
 const UNAVAILABLE = { deny: true, reason: "Blocked because the dcg safety guard is unavailable." };
 const ALLOW = { deny: false, reason: "" };
 
-type Decision = { deny: boolean; reason: string; ruleId?: string; accessPath?: string };
+type Decision = {
+  deny: boolean;
+  reason: string;
+  ruleId?: string;
+  source?: string;
+  explanation?: string;
+  severity?: string;
+  accessPath?: string;
+};
 
 const GIT_COMMAND =
   /^\s*(?:(?:then|do|else)\s+)?(?:rtk\s+)?git((?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))*)\s+([a-z-]+)(?:\s+([^;&|\n]*))?\s*$/;
@@ -64,6 +77,7 @@ const EXEMPTED_GIT_RULES = new Set([
   "core.git:branch-force-delete",
   "core.git:restore-worktree",
   "core.git:checkout-discard",
+  "core.git:checkout-ref-discard",
   "core.git:reset-hard",
 ]);
 const WORKTREE_LIFECYCLE_COMMAND = /\b(?:wt\s+remove|git\s+worktree\s+remove|worklease\s+release)\b/;
@@ -85,53 +99,103 @@ type Quote = "single" | "double" | "ansi";
 type GitCommand = { subcommand: string; arguments: string; cwd: string };
 type GitCheckout = { branch?: string; gitDir: string; repoKey: string; root: string };
 
-function splitShellSequence(command: string, allowPipes = false): string[] | undefined {
+function findSubstitutionEnd(command: string, start: number, kind: "paren" | "backtick"): number {
+  let depth = 1;
+  let quote: Quote | undefined;
+  let escaped = false;
+  for (let index = start; index < command.length; index += 1) {
+    const ch = command[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && quote !== "single") {
+      escaped = true;
+      continue;
+    }
+    if (kind === "backtick") {
+      if (ch === "`") return index;
+      continue;
+    }
+    if (quote) {
+      if ((quote === "double" && ch === '"') || ((quote === "single" || quote === "ansi") && ch === "'")) {
+        quote = undefined;
+      }
+      continue;
+    }
+    if (ch === '"') quote = "double";
+    else if (ch === "'") quote = index > 0 && command[index - 1] === "$" ? "ansi" : "single";
+    else if (ch === "(") depth += 1;
+    else if (ch === ")" && (depth -= 1) === 0) return index;
+  }
+  return -1;
+}
+
+function splitShellSequence(
+  command: string,
+  allowPipes = false,
+  substitutions?: string[],
+): string[] | undefined {
   const clauses: string[] = [];
   let start = 0;
   let quote: Quote | undefined;
   let escaped = false;
 
   for (let index = 0; index < command.length; index += 1) {
-    const character = command[index];
+    const ch = command[index];
     if (escaped) {
       escaped = false;
       continue;
     }
-    if (character === "\\" && quote !== "single") {
+    if (ch === "\\" && quote !== "single") {
       escaped = true;
       continue;
     }
     if (quote) {
-      const closesDouble = quote === "double" && character === '"';
-      const closesSingle = (quote === "single" || quote === "ansi") && character === "'";
-      if (closesDouble || closesSingle) quote = undefined;
-      else if (quote !== "single" && (character === "`" || (character === "$" && command[index + 1] === "(")))
-        return undefined;
-      continue;
-    }
-    if (character === '"') {
+      if ((quote === "double" && ch === '"') || ((quote === "single" || quote === "ansi") && ch === "'")) {
+        quote = undefined;
+        continue;
+      }
+      if (quote === "single") continue;
+    } else if (ch === '"') {
       quote = "double";
       continue;
-    }
-    if (character === "'") {
+    } else if (ch === "'") {
       quote = index > 0 && command[index - 1] === "$" ? "ansi" : "single";
       continue;
     }
-    if (character === "`" || (character === "$" && command[index + 1] === "(")) return undefined;
-    if (character === "|" && !allowPipes) return undefined;
+
+    if (ch === "`" || (ch === "$" && command[index + 1] === "(")) {
+      if (!substitutions) return undefined;
+      const isBacktick = ch === "`";
+      const innerStart = isBacktick ? index + 1 : index + 2;
+      const end = findSubstitutionEnd(command, innerStart, isBacktick ? "backtick" : "paren");
+      if (end === -1) return undefined;
+      if (isBacktick || command[innerStart] !== "(") substitutions.push(command.slice(innerStart, end));
+      index = end;
+      continue;
+    }
+    if (quote) continue;
+    if (ch === "|" && !allowPipes && !substitutions) return undefined;
 
     const separatorLength =
-      character === "&"
+      ch === "&"
         ? command[index + 1] === "&"
           ? 2
-          : allowPipes
-            ? 1
-            : 0
-        : character === "|"
-          ? command[index + 1] === "|" || command[index + 1] === "&"
+          : command[index + 1] === ">"
+            ? 0
+            : allowPipes
+              ? 1
+              : 0
+        : ch === "|"
+          ? command[index + 1] === "|"
             ? 2
-            : 1
-          : character === ";" || character === "\n"
+            : allowPipes
+              ? command[index + 1] === "&"
+                ? 2
+                : 1
+              : 0
+          : ch === ";" || ch === "\n"
             ? 1
             : 0;
     if (!separatorLength) continue;
@@ -219,7 +283,10 @@ async function isOwnedCleanup(
   if (checkout.branch && ownership.protectedBranches.has(branchKey(checkout.repoKey, checkout.branch))) return false;
 
   if (git.subcommand === "restore") return true;
-  if (git.subcommand === "checkout") return /^--\s+\S/.test(git.arguments);
+  if (git.subcommand === "checkout") {
+    if (VARIABLE_REFERENCE.test(git.arguments)) return false;
+    return /^(?:(?:[^-\s]\S*)\s+)?--\s+\S/.test(git.arguments);
+  }
   return git.subcommand === "reset" && /^--hard(?:\s+\S+)?$/.test(git.arguments);
 }
 
@@ -259,14 +326,9 @@ const RM_COMMAND =
   /(?:^|[|&(]\s*)(?:(?:command|builtin|sudo)\s+)*(?:\/[^\s]+\/)?rm\b|\bfind\b[^\n]*-exec\s+(?:\/[^\s]+\/)?rm\b|\bxargs\b[^\n]*(?:\/[^\s]+\/)?rm\b/;
 const DELETE_COMMAND =
   /(?:^|[|&(]\s*)(?:(?:command|builtin|sudo)\s+)*(?:\/[^\s]+\/)?(?:rm|trash)\b|\bfind\b[^\n]*(?:-delete|-exec\s+(?:\/[^\s]+\/)?(?:rm|trash)\b)|\bxargs\b[^\n]*(?:\/[^\s]+\/)?(?:rm|trash)\b/;
-// The lightweight parser only models simple commands, pipelines, and lists.
-// Do not silently allow shell constructs whose bodies it cannot inspect.
-const UNSUPPORTED_SHELL_COMMANDS = new Set([
-  "if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done",
-  "case", "esac", "select", "function", "!", "time", "coproc",
-  "eval", "source", ".", "exec",
-  "sh", "bash", "dash", "ash", "zsh", "ksh", "fish", "csh", "tcsh",
-]);
+const SHELL_CONTROL_PREFIX = /^(?:if|elif|then|else|do|while|until|!|time)\s+/;
+const SHELL_CONTROL_CLOSERS = new Set(["fi", "done", "esac", "else", "then", "do", "{", "}", "(", ")"]);
+const INLINE_SHELL_RUNNERS = new Set(["sh", "bash", "dash", "ash", "zsh", "ksh"]);
 const PATH_SCOPED_SEARCH_COMMANDS = new Set(["grep", "rg"]);
 type SearchOptionSpec = { values: Set<string>; patterns: Set<string>; files: Set<string> };
 const SEARCH_OPTION_SPECS: Record<string, SearchOptionSpec> = {
@@ -344,7 +406,17 @@ const BASH_ARGUMENT_KEYS = new Set(["command", "timeout"]);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const DYNAMIC_PATH = /(^|[^\\])\$|[*?\[{]/;
 
-function shellWords(command: string, ignoreNullRedirections = false): string[] | undefined {
+function expandHome(path: string, home = homedir()): string {
+  if (path === "~") return home;
+  if (path.startsWith("~/")) return join(home, path.slice(2));
+  return path;
+}
+
+function shellWords(
+  command: string,
+  ignoreNullRedirections = false,
+  allowSubstitutions = false,
+): string[] | undefined {
   const words: string[] = [];
   let word = "";
   let wordStart = 0;
@@ -366,9 +438,15 @@ function shellWords(command: string, ignoreNullRedirections = false): string[] |
       const closesDouble = quote === "double" && character === '"';
       const closesSingle = (quote === "single" || quote === "ansi") && character === "'";
       if (closesDouble || closesSingle) quote = undefined;
-      else if (quote !== "single" && (character === "`" || (character === "$" && command[index + 1] === "(")))
+      else if (
+        !allowSubstitutions &&
+        quote !== "single" &&
+        (character === "`" || (character === "$" && command[index + 1] === "("))
+      ) {
         return undefined;
-      else word += character;
+      } else {
+        word += character;
+      }
       continue;
     }
     if (character === '"') {
@@ -396,13 +474,90 @@ function shellWords(command: string, ignoreNullRedirections = false): string[] |
       wordStart = index + 1;
       continue;
     }
-    if (character === "`" || (character === "$" && command[index + 1] === "(")) return undefined;
+    if (character === "`" || (character === "$" && command[index + 1] === "(")) {
+      if (!allowSubstitutions) return undefined;
+      const isBacktick = character === "`";
+      const end = findSubstitutionEnd(command, isBacktick ? index + 1 : index + 2, isBacktick ? "backtick" : "paren");
+      if (end === -1) return undefined;
+      word += command.slice(index, end + 1);
+      index = end;
+      continue;
+    }
     word += character;
   }
 
   if (quote || escaped) return undefined;
   if (word) words.push(word);
   return words;
+}
+
+function scanOutsideSingleQuotes(
+  text: string,
+  visit: (ch: string, next: string | undefined, quote: Quote | undefined) => boolean | void,
+): void {
+  let quote: Quote | undefined;
+  let escaped = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && quote !== "single") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if ((quote === "double" && ch === '"') || ((quote === "single" || quote === "ansi") && ch === "'")) {
+        quote = undefined;
+      } else if (quote === "double" && visit(ch, text[index + 1], quote) === true) {
+        return;
+      }
+      continue;
+    }
+    if (ch === '"') quote = "double";
+    else if (ch === "'") quote = index > 0 && text[index - 1] === "$" ? "ansi" : "single";
+    else if (visit(ch, text[index + 1], undefined) === true) return;
+  }
+}
+
+function countUnquoted(text: string, open: string, close: string): number {
+  let balance = 0;
+  scanOutsideSingleQuotes(text, (ch, _next, quote) => {
+    if (quote) return;
+    if (ch === open) balance += 1;
+    else if (ch === close) balance -= 1;
+  });
+  return balance;
+}
+
+function unwrapShellClause(raw: string): string {
+  let clause = raw.trim();
+  for (;;) {
+    const prev = clause;
+    // Strip function declarations like `fn() { body` or `function fn { body`
+    clause = clause.replace(/^(?:function\s+)?[A-Za-z_][A-Za-z0-9_]*\s*(?:\(\s*\))?\s*\{\s*/, "");
+    // Strip leading/trailing group/subshell delimiters
+    if (clause.startsWith("(") || clause.startsWith("{")) clause = clause.slice(1).trimStart();
+    if (clause.endsWith(")") && countUnquoted(clause, "(", ")") < 0) clause = clause.slice(0, -1).trimEnd();
+    if (clause.endsWith("}") && countUnquoted(clause, "{", "}") < 0) clause = clause.slice(0, -1).trimEnd();
+    // Strip leading shell control keywords
+    clause = clause.replace(SHELL_CONTROL_PREFIX, "");
+    if (clause === prev) break;
+  }
+  return clause;
+}
+
+function inlineShellScript(executable: string, words: string[]): string | undefined {
+  if (executable === "eval") return words.slice(1).join(" ");
+  if (!INLINE_SHELL_RUNNERS.has(executable)) return undefined;
+  for (let index = 1; index < words.length; index += 1) {
+    const word = words[index];
+    if (word === "--") break;
+    if (/^-[^-]*c$/.test(word)) return words[index + 1];
+    if (!word.startsWith("-")) break;
+  }
+  return undefined;
 }
 
 function commandWords(words: string[]): string[] {
@@ -467,6 +622,90 @@ function isWithinRoot(path: string, root: string): boolean {
   return relation === "" || (!relation.startsWith("..") && !isAbsolute(relation));
 }
 
+function inspectBashCommand(
+  command: string,
+  cwd: string,
+  permitted: (path: string) => boolean,
+  depth = 0,
+): Decision {
+  if (depth > 4) {
+    return { deny: true, reason: "Blocked overly nested shell command." };
+  }
+  const substitutions: string[] = [];
+  const clauses = splitShellSequence(command, true, substitutions);
+  if (!clauses) {
+    return { deny: true, reason: "Blocked Bash command containing malformed shell syntax." };
+  }
+
+  for (const substitution of substitutions) {
+    const nested = inspectBashCommand(substitution, cwd, permitted, depth + 1);
+    if (nested.deny) return nested;
+  }
+
+  let effectiveCwd = cwd;
+  for (const rawClause of clauses) {
+    const clause = unwrapShellClause(rawClause);
+    if (!clause || SHELL_CONTROL_CLOSERS.has(clause)) continue;
+
+    const parsedWords = shellWords(clause, true, true);
+    if (!parsedWords || parsedWords.length === 0) continue;
+    const words = commandWords(parsedWords);
+    const first = words[0];
+    if (!first) continue;
+
+    if (first.includes("$(") || first.includes("`")) {
+      return { deny: true, reason: "Blocked dynamic command substitution in command position." };
+    }
+
+    const executable = first.split("/").at(-1);
+    if (!executable || SHELL_CONTROL_CLOSERS.has(executable)) continue;
+
+    const inlineScript = inlineShellScript(executable, words);
+    if (inlineScript) {
+      const nested = inspectBashCommand(inlineScript, effectiveCwd, permitted, depth + 1);
+      if (nested.deny) return nested;
+      continue;
+    }
+
+    if (executable === "cd") {
+      if (depth === 0 && clauses.length === 1) {
+        return { deny: true, reason: "Blocked command-only `cd`; Bash calls do not preserve directory changes." };
+      }
+      const operands = words.slice(1).filter((word) => word !== "--");
+      if (operands.length !== 1) {
+        return { deny: true, reason: "Blocked `cd` with a missing or ambiguous target." };
+      }
+      const expanded = expandHome(operands[0]);
+      if (DYNAMIC_PATH.test(expanded)) {
+        return { deny: true, reason: `Blocked dynamic cd path: ${operands[0]}.` };
+      }
+      const target = resolve(effectiveCwd, expanded);
+      if (!permitted(target)) {
+        return { deny: true, reason: `Blocked \`cd\` outside the session root: ${operands[0]}.`, accessPath: target };
+      }
+      if (!existsSync(target) || !statSync(target).isDirectory()) {
+        return { deny: true, reason: `Blocked \`cd\` to a nonexistent directory: ${operands[0]}.` };
+      }
+      effectiveCwd = target;
+      continue;
+    }
+
+    if (!PATH_SCOPED_SEARCH_COMMANDS.has(executable)) continue;
+    for (const word of searchPathOperands(executable, words)) {
+      const expanded = expandHome(word);
+      if (DYNAMIC_PATH.test(expanded)) {
+        return { deny: true, reason: `Blocked dynamic ${executable} path: ${word}.` };
+      }
+      const target = resolve(effectiveCwd, expanded);
+      if (!permitted(target)) {
+        return { deny: true, reason: `Blocked ${executable} path outside the session root: ${word}.`, accessPath: target };
+      }
+    }
+  }
+
+  return ALLOW;
+}
+
 export function localBashIntegrityDecision(input: unknown, cwd: string, allowedRoots: readonly string[] = []): Decision {
   const permitted = (path: string) =>
     isWithinRoot(path, cwd) || allowedRoots.some(
@@ -485,90 +724,153 @@ export function localBashIntegrityDecision(input: unknown, cwd: string, allowedR
     return { deny: true, reason: "Blocked Bash call without a non-empty command." };
   }
 
-  const clauses = splitShellSequence(arguments_.command, true);
-  if (!clauses) {
-    return { deny: true, reason: "Blocked Bash command containing unsupported dynamic shell syntax." };
+  return inspectBashCommand(arguments_.command, cwd, permitted);
+}
+
+function skipOptions(words: string[], valuedFlags: readonly string[]): string[] {
+  let index = 1;
+  while (index < words.length) {
+    const word = words[index];
+    if (word === "--") return words.slice(index + 1);
+    if (valuedFlags.includes(word)) index += 2;
+    else if (word.startsWith("-")) index += 1;
+    else break;
   }
-  let effectiveCwd = cwd;
-  for (const clause of clauses) {
-    const parsedWords = shellWords(clause, true);
-    if (!parsedWords || parsedWords.length === 0) continue;
-    const words = commandWords(parsedWords);
-    const executable = words[0]?.split("/").at(-1);
+  return words.slice(index);
+}
 
-    if (executable && (UNSUPPORTED_SHELL_COMMANDS.has(executable) || /[(){}]/.test(words[0]))) {
-      return {
-        deny: true,
-        reason: "Blocked unsupported shell control flow or nested shell execution. Run the commands directly so directory access can be checked.",
-      };
-    }
-
-    if (executable === "cd") {
-      if (clauses.length === 1) {
-        return { deny: true, reason: "Blocked command-only `cd`; Bash calls do not preserve directory changes." };
-      }
-      const operands = words.slice(1).filter((word) => word !== "--");
-      if (operands.length !== 1) {
-        return { deny: true, reason: "Blocked `cd` with a missing or ambiguous target." };
-      }
-      const target = resolve(effectiveCwd, operands[0]);
-      if (!permitted(target)) {
-        return { deny: true, reason: `Blocked \`cd\` outside the session root: ${operands[0]}.`, accessPath: target };
-      }
-      if (!existsSync(target) || !statSync(target).isDirectory()) {
-        return { deny: true, reason: `Blocked \`cd\` to a nonexistent directory: ${operands[0]}.` };
-      }
-      effectiveCwd = target;
-      continue;
-    }
-
-    if (!executable || !PATH_SCOPED_SEARCH_COMMANDS.has(executable)) continue;
-    for (const word of searchPathOperands(executable, words)) {
-      if (word.startsWith("~") || DYNAMIC_PATH.test(word)) {
-        return { deny: true, reason: `Blocked dynamic ${executable} path: ${word}.` };
-      }
-      const target = resolve(effectiveCwd, word);
-      if (!permitted(target)) {
-        return { deny: true, reason: `Blocked ${executable} path outside the session root: ${word}.`, accessPath: target };
-      }
+function findDeletionAction(words: string[]): "rm" | "trash" | "delete" | undefined {
+  for (let index = 1; index < words.length; index += 1) {
+    const word = words[index];
+    if (word === "-delete") return "delete";
+    if (word === "-exec" || word === "-execdir") {
+      const target = words[index + 1]?.split("/").at(-1);
+      if (target === "rm") return "rm";
+      if (target === "trash") return "trash";
     }
   }
+  return undefined;
+}
 
+function hasUnquotedVariableReference(command: string): boolean {
+  let found = false;
+  scanOutsideSingleQuotes(command, (ch, next) => {
+    if (ch === "$" && /[A-Za-z_{0-9@*#?!$(-]/.test(next ?? "")) {
+      found = true;
+      return true;
+    }
+  });
+  return found;
+}
+
+function checkProtectedDeletionTargets(words: string[], home: string): Decision {
+  const protectedPaths = new Set([
+    "/",
+    home,
+    join(home, ".dotfiles"),
+    join(home, ".config"),
+    join(home, ".ssh"),
+    join(home, ".gnupg"),
+    join(home, ".local"),
+    join(home, ".pi"),
+    join(home, ".claude"),
+    join(home, ".codex"),
+  ]);
+  for (const word of words.slice(1)) {
+    if (word === "--" || word.startsWith("-")) continue;
+    const expanded = expandHome(word, home).replace(/\/+$/, "") || "/";
+    if (protectedPaths.has(expanded)) {
+      return { deny: true, reason: "Blocked deletion of a protected root path." };
+    }
+  }
   return ALLOW;
 }
 
-export function localDestructiveTargetDecision(command: string, home = homedir()): Decision {
-  for (const part of command.split(/&&|\|\||[;\n]/)) {
-    const clause = part.trimStart();
-    if (RM_COMMAND.test(clause)) {
-      return { deny: true, reason: "Blocked `rm` by local policy. Use `trash` instead." };
+export function localDestructiveTargetDecision(command: string, home = homedir(), depth = 0): Decision {
+  if (depth > 4) return ALLOW;
+  const substitutions: string[] = [];
+  const statements = splitShellSequence(command, false, substitutions);
+  if (!statements) {
+    // Fall back to raw check on malformed/unclosed quotes so syntax errors cannot bypass rm/delete policy.
+    for (const part of command.split(/&&|\|\||[;\n]/)) {
+      const clause = part.trimStart();
+      if (RM_COMMAND.test(clause)) {
+        return { deny: true, reason: "Blocked `rm` by local policy. Use `trash` instead." };
+      }
+      if (DELETE_COMMAND.test(clause) && VARIABLE_REFERENCE.test(clause)) {
+        return {
+          deny: true,
+          reason: "Blocked variable-derived deletion target. Use a verified literal target, or leave the path in place and report it.",
+        };
+      }
     }
-    if (!DELETE_COMMAND.test(clause)) continue;
+    return ALLOW;
+  }
 
-    if (VARIABLE_REFERENCE.test(clause)) {
-      return {
-        deny: true,
-        reason: "Blocked variable-derived deletion target. Use a verified literal target, or leave the path in place and report it.",
-      };
-    }
+  for (const substitution of substitutions) {
+    const nested = localDestructiveTargetDecision(substitution, home, depth + 1);
+    if (nested.deny) return nested;
+  }
 
-    const protectedPaths = [
-      home,
-      join(home, ".dotfiles"),
-      join(home, ".config"),
-      join(home, ".ssh"),
-      join(home, ".gnupg"),
-      join(home, ".local"),
-      join(home, ".pi"),
-      join(home, ".claude"),
-      join(home, ".codex"),
-    ];
-    const namesProtectedPath = protectedPaths.some((path) => {
-      const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`(?:^|\\s|["'])${escaped}(?=$|\\s|["'])`).test(clause);
-    });
-    if (/(?:^|\s)(?:--\s+)?\/(?:\s|$)/.test(clause) || namesProtectedPath) {
-      return { deny: true, reason: "Blocked deletion of a protected root path." };
+  for (const statement of statements) {
+    const pipeline = splitShellSequence(statement, true, []);
+    if (!pipeline) continue;
+    for (const rawClause of pipeline) {
+      const clause = unwrapShellClause(rawClause);
+      if (!clause || SHELL_CONTROL_CLOSERS.has(clause)) continue;
+      const parsedWords = shellWords(clause, true, true);
+      if (!parsedWords || parsedWords.length === 0) continue;
+      const rawWords = commandWords(parsedWords);
+      const words = rawWords[0] === "sudo" ? skipOptions(rawWords, ["-u", "-g", "-h", "-p", "-r", "-t", "-C", "-T"]) : rawWords;
+      const executable = words[0]?.split("/").at(-1);
+      if (!executable) continue;
+
+      const inlineScript = inlineShellScript(executable, words);
+      if (inlineScript) {
+        const nested = localDestructiveTargetDecision(inlineScript, home, depth + 1);
+        if (nested.deny) return nested;
+        continue;
+      }
+
+      if (executable === "rm") {
+        return { deny: true, reason: "Blocked `rm` by local policy. Use `trash` instead." };
+      }
+      if (executable === "find") {
+        const action = findDeletionAction(words);
+        if (action === "rm") return { deny: true, reason: "Blocked `rm` by local policy. Use `trash` instead." };
+        if (action) {
+          if (hasUnquotedVariableReference(clause)) {
+            return {
+              deny: true,
+              reason: "Blocked variable-derived deletion target. Use a verified literal target, or leave the path in place and report it.",
+            };
+          }
+          const rootCheck = checkProtectedDeletionTargets(words, home);
+          if (rootCheck.deny) return rootCheck;
+        }
+        continue;
+      }
+      if (executable === "xargs") {
+        const target = skipOptions(words, ["-I", "-L", "-n", "-P", "-s", "-d", "-E", "-R", "-J", "-a"])[0]?.split("/").at(-1);
+        if (target === "rm") return { deny: true, reason: "Blocked `rm` by local policy. Use `trash` instead." };
+        if (target === "trash" && hasUnquotedVariableReference(statement)) {
+          return {
+            deny: true,
+            reason: "Blocked variable-derived deletion target. Use a verified literal target, or leave the path in place and report it.",
+          };
+        }
+        continue;
+      }
+      if (executable === "trash") {
+        if (hasUnquotedVariableReference(clause)) {
+          return {
+            deny: true,
+            reason: "Blocked variable-derived deletion target. Use a verified literal target, or leave the path in place and report it.",
+          };
+        }
+        const rootCheck = checkProtectedDeletionTargets(words, home);
+        if (rootCheck.deny) return rootCheck;
+      }
     }
   }
 
@@ -735,8 +1037,8 @@ function dcgDecision(command: string): Promise<Decision> {
 
   let child;
   try {
-    child = spawn(DCG_BIN, ["--robot", "test", command], {
-      stdio: ["ignore", "pipe", "ignore"],
+    child = spawn(dcgBin(), ["--robot", "test", "--dialect", "posix", "--stdin"], {
+      stdio: ["pipe", "pipe", "ignore"],
       timeout: 30_000,
       killSignal: "SIGKILL",
     });
@@ -744,6 +1046,9 @@ function dcgDecision(command: string): Promise<Decision> {
     settle(UNAVAILABLE);
     return promise;
   }
+
+  child.stdin?.on("error", () => {});
+  child.stdin?.end(command);
 
   let stdout = "";
   child.stdout?.on("data", (chunk) => {
@@ -766,11 +1071,14 @@ function dcgDecision(command: string): Promise<Decision> {
       if (parsed && typeof parsed === "object") {
         const result = parsed as Record<string, unknown>;
         if (typeof result.reason === "string") reason = result.reason;
-        if (typeof result.rule_id === "string") {
-          reason += ` [${result.rule_id}]`;
-          settle({ deny: true, reason, ruleId: result.rule_id });
-          return;
-        }
+        const ruleId = typeof result.rule_id === "string" ? result.rule_id : undefined;
+        const source = typeof result.source === "string" ? result.source : undefined;
+        const explanation = typeof result.explanation === "string" ? result.explanation : undefined;
+        const severity = typeof result.severity === "string" ? result.severity : undefined;
+        if (ruleId) reason += ` [${ruleId}]`;
+        else if (source === "analysis_incomplete") reason += " [dcg:analysis_incomplete]";
+        settle({ deny: true, reason, ruleId, source, explanation, severity });
+        return;
       }
     } catch {
       // The exit code remains authoritative when diagnostic JSON is unavailable.
@@ -778,6 +1086,14 @@ function dcgDecision(command: string): Promise<Decision> {
     settle({ deny: true, reason });
   });
   return promise;
+}
+
+function isPromptableDecision(decision: Decision): boolean {
+  if (decision.severity === "critical") return false;
+  if (decision.ruleId?.startsWith("core.git:")) return true;
+  if (decision.source === "analysis_incomplete") return true;
+  if (decision.ruleId?.startsWith("heredoc.")) return true;
+  return false;
 }
 
 export async function applyUserApproval(
@@ -791,12 +1107,12 @@ export async function applyUserApproval(
     path: string,
   ) => Promise<{ branch?: string; repoKey: string; root: string } | undefined> = gitCheckout,
 ): Promise<Decision> {
-  if (!decision.deny || !decision.ruleId) return decision;
+  if (!decision.deny || (!decision.ruleId && decision.source !== "analysis_incomplete")) return decision;
 
   const originalRuleId = decision.ruleId;
   let ownershipVerified = false;
   let unsupportedSyntax = false;
-  if (EXEMPTED_GIT_RULES.has(decision.ruleId) && ctx.cwd && ownership) {
+  if (originalRuleId && EXEMPTED_GIT_RULES.has(originalRuleId) && ctx.cwd && ownership) {
     const sequence = parseCommandSequence(command, ctx.cwd);
     unsupportedSyntax = !sequence.valid || sequence.clauses.some((clause) => {
       const git = parseGitCommand(clause.command, clause.cwd);
@@ -823,18 +1139,25 @@ export async function applyUserApproval(
       : BRANCH_OWNERSHIP_GUIDANCE;
     decision = { ...decision, reason: `${decision.reason}\n\n${guidance}` };
   }
-  if (EXEMPTED_GIT_RULES.has(originalRuleId) && HEREDOC.test(command) && !ownershipVerified) {
+  if (originalRuleId && EXEMPTED_GIT_RULES.has(originalRuleId) && HEREDOC.test(command) && !ownershipVerified) {
     decision = { ...decision, reason: `${decision.reason}\n\n${HEREDOC_GUIDANCE}` };
   }
 
-  if (!decision.ruleId?.startsWith("core.git:") || !ctx.hasUI) return decision;
+  if (!isPromptableDecision(decision) || !ctx.hasUI) return decision;
 
+  const isGit = Boolean(decision.ruleId?.startsWith("core.git:"));
   events?.emit("herdr:blocked", {
     active: true,
-    label: "Destructive Git approval required",
+    label: isGit ? "Destructive Git approval required" : "Shell command approval required",
   });
   try {
-    const approved = await ctx.ui.confirm("Allow destructive Git operation?", `${decision.reason}\n\nCommand:\n${command}`);
+    const detail = decision.explanation && !decision.reason.includes(decision.explanation)
+      ? `${decision.reason}\n\n${decision.explanation.slice(0, 600)}`
+      : decision.reason;
+    const approved = await ctx.ui.confirm(
+      isGit ? "Allow destructive Git operation?" : "Allow unverified shell command?",
+      `${detail}\n\nCommand:\n${command}`,
+    );
     return approved ? ALLOW : { deny: true, reason: "Blocked by user." };
   } finally {
     events?.emit("herdr:blocked", { active: false });

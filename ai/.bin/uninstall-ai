@@ -122,6 +122,7 @@ def main() -> int:
             HOME / ".pi/agent/pi-vcc-config.json",
             HOME / ".pi/agent/pi-title.jsonc",
             HOME / ".pi/agent/pi-progress.jsonc",
+            HOME / ".pi/agent/web-search.json",
             HOME / ".pi/web-search.json",
         ),
     )

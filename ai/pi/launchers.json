@@ -8,6 +8,6 @@
     "thinking": "xhigh"
   },
   "solo": {
-    "args": ["--exclude-tools", "subagent,subagent_wait,subagent_supervisor"]
+    "args": ["--exclude-tools", "subagent,subagents_enable,bg_wait,subagent_supervisor,contact_supervisor"]
   }
 }
