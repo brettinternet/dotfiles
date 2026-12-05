@@ -99,18 +99,3 @@ alias guom = git pull origin main
 alias gpom = git push origin main
 alias gmom = git merge --ff-only origin/main
 alias gwch = git whatchanged -p --abbrev-commit --pretty=medium
-
-alias gwtl = git worktree list
-alias gwtr = git worktree remove
-alias gwtp = git worktree prune
-alias gwt = gwta
-
-def --env gwta [worktree_name: string, branch_name?: string] {
-    let branch = ($branch_name | default $worktree_name)
-    let root = (^git rev-parse --show-toplevel | str trim)
-    let repository = ($root | path basename)
-    let worktree_path = ($root | path dirname | path join $"($repository)-($worktree_name)")
-
-    ^git worktree add -b $branch $worktree_path
-    cd $worktree_path
-}
