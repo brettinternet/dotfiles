@@ -94,7 +94,7 @@ class WorktrunkReceiptTests(unittest.TestCase):
                 "--no-cd",
                 "--format=json",
             ],
-            env=dict(self.env, HERDR_ENV="0"),
+            env=self.env,
             text=True,
             capture_output=True,
             check=False,
