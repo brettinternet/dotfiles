@@ -30,14 +30,20 @@ models:
   claude-haiku:
     id: anthropic/claude-haiku-5-5
 
+  or-neon:
+    id: openrouter/google/gemini-4-neon
+    context: conservative
+  or-sonnet:
+    id: openrouter/anthropic/claude-sonnet-5.5
+    context: conservative
   or-sol:
-    id: openrouter/openai/gpt-6.1-sol
+    id: openrouter/openai/gpt-6.2-sol
+    context: conservative
+  or-astra:
+    id: openrouter/openai/gpt-6.2-astra
     context: conservative
   or-luna:
     id: openrouter/openai/gpt-6-luna
-    context: conservative
-  or-sol-pro:
-    id: openrouter/openai/gpt-6.1-sol-pro
     context: conservative
   or-fable-auto:
     id: openrouter/~anthropic/claude-fable-latest
@@ -97,20 +103,20 @@ profiles:
 
   openrouter:
     output: or
-    parent: [or-opus, medium]
-    enabled: [or-sol, or-luna, or-sol-pro, or-fable-auto, or-opus, or-glm]
-    defaultSubagent: [or-luna, max]
+    parent: [or-neon, medium]
+    enabled: [or-neon, or-sonnet, or-sol, or-luna, or-astra, or-fable-auto, or-opus, or-glm]
+    defaultSubagent: [or-luna, high]
     researcher: [or-luna, max]
     title: [or-flash, off]
     progress: [or-flash, off]
     agents:
-      reviewer: [or-opus, xhigh]
-      oracle: [or-opus, high]
-      explore: [or-luna, low]
-      executor: [or-luna, max]
-      verifier: [or-luna, high]
+      reviewer: [or-astra, xhigh]
+      oracle: [or-fable-auto, xhigh]
+      explore: [or-luna, medium]
+      executor: [or-sonnet, medium]
+      verifier: [or-opus, high]
       pr-watcher: [or-luna, low]
-      thermo-nuclear-code-quality-review: [or-opus, xhigh]
+      thermo-nuclear-code-quality-review: [or-fable-auto, xhigh]
     modelScope: [openrouter/*]
     settings:
       extensions: [$DOTFILES/ai/pi/extensions/dcg-guard.ts, $DOTFILES/ai/pi/extensions/openrouter-web-search.ts]
