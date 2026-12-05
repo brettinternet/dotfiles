@@ -9,6 +9,11 @@
   "defaultProjectTrust": "ask",
   "steeringMode": "all",
   "followUpMode": "one-at-a-time",
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 64000,
+    "keepRecentTokens": 40000
+  },
   "tuiMode": "regular",
   "defaultTools": ["+codemode"],
   "extensions": ["$DOTFILES/ai/pi/extensions/dcg-guard.ts"],

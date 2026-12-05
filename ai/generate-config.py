@@ -20,7 +20,10 @@ EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 # Standalone CLI agents reuse the Pi profile that targets the same provider.
 CLI_AGENT_PROFILES = {"claude": ("claude", "anthropic"), "codex": ("codex", "openai-codex")}
 CLI_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
-CONSERVATIVE_CONTEXT_WINDOW = 272000
+CONTEXT_WINDOWS = {
+    "conservative": 272000,
+    "extended": 400000,
+}
 
 
 class ManifestLoader(yaml.SafeLoader):
@@ -156,8 +159,10 @@ class Manifest:
             raise SystemExit(f"{self.path}: unknown model alias {alias!r}") from exc
         if not isinstance(model, dict) or not isinstance(model.get("id"), str):
             raise SystemExit(f"{self.path}: model {alias!r} requires id")
-        if model.get("context", "conservative") != "conservative":
-            raise SystemExit(f"{self.path}: model {alias!r} context must be conservative")
+        context = model.get("context")
+        if context is not None and context not in CONTEXT_WINDOWS:
+            allowed = ", ".join(sorted(CONTEXT_WINDOWS))
+            raise SystemExit(f"{self.path}: model {alias!r} context must be one of: {allowed}")
         split_model_id(model["id"])
         return model["id"]
 
@@ -173,10 +178,11 @@ def render_catalog(manifest: Manifest) -> dict[str, Any]:
     providers: dict[str, Any] = {}
     for model in manifest.models.values():
         model_id = model["id"]
-        if not model.get("context"):
+        context = model.get("context")
+        if not context:
             continue
         provider, name = split_model_id(model_id)
-        override = {"contextWindow": CONSERVATIVE_CONTEXT_WINDOW}
+        override = {"contextWindow": CONTEXT_WINDOWS[context]}
         providers.setdefault(provider, {}).setdefault("modelOverrides", {})[name] = override
     return {"providers": providers}
 

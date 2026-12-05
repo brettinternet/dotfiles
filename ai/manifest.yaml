@@ -5,8 +5,10 @@ piLaunchers:
   oracle: { model: claude-opus, thinking: xhigh }
   solo: { args: [--exclude-tools, "subagent,subagent_wait,subagent_supervisor"] }
 
-# Pi model IDs; aliases keep profiles concise. `context: conservative` keeps context small by
-# setting the window to 272K; omit it on models whose native window is smaller.
+# Pi model IDs; aliases keep profiles concise. With `compaction.reserveTokens: 64000`:
+# - `context: conservative` caps at 272K (compacts ~208K; avoids OpenAI's 272K pricing tier / Codex caps)
+# - `context: extended` caps at 400K (compacts ~336K; for flat-priced 1M models)
+# Omit `context` on models whose native window is smaller.
 models:
   codex-sol:
     id: openai-codex/gpt-6.1-sol
@@ -20,22 +22,23 @@ models:
 
   claude-fable:
     id: anthropic/claude-fable-5-1
-    context: conservative
+    context: extended
   claude-opus:
     id: anthropic/claude-opus-5-5
-    context: conservative
+    context: extended
   claude-sonnet:
     id: anthropic/claude-sonnet-5
-    context: conservative
+    context: extended
   claude-haiku:
     id: anthropic/claude-haiku-5-5
+    context: extended
 
   or-neon:
     id: openrouter/google/gemini-4-neon
-    context: conservative
+    context: extended
   or-sonnet:
     id: openrouter/anthropic/claude-sonnet-5.5
-    context: conservative
+    context: extended
   or-sol:
     id: openrouter/openai/gpt-6.2-sol
     context: conservative
@@ -47,16 +50,16 @@ models:
     context: conservative
   or-fable-auto:
     id: openrouter/~anthropic/claude-fable-latest
-    context: conservative
+    context: extended
   or-opus:
     id: openrouter/anthropic/claude-opus-5.5
-    context: conservative
+    context: extended
   or-flash:
     id: openrouter/deepseek/deepseek-v4.1-flash-1017
-    context: conservative
+    context: extended
   or-glm:
     id: openrouter/z-ai/glm-5.3
-    context: conservative
+    context: extended
 
 # Each pair is [model alias, Pi thinking level].
 # The claude and codex profiles' agents also set standalone Claude Code and Codex CLI agent models.
