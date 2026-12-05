@@ -1000,6 +1000,277 @@ esac
         )
         self.assertNotIn("extraExtensions", settings)
 
+    def test_pr_review_gate_filters_noise_and_tracks_review_transitions(self) -> None:
+        fake_bin = self.home / "fake-gate-bin"
+        fake_bin.mkdir()
+        prs_file = self.home / "prs.json"
+        gh = fake_bin / "gh"
+        gh.write_text(
+            """#!/usr/bin/env bash
+set -euo pipefail
+case "$1 $2" in
+  "api user")
+    printf 'brett\\n'
+    ;;
+  "pr list")
+    cat "$FAKE_PRS_FILE"
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+"""
+        )
+        gh.chmod(0o755)
+        state_file = self.home / "state/pr-review.json"
+        state_file.parent.mkdir(parents=True)
+        state_file.write_text(
+            json.dumps(
+                {
+                    "acme/app": {
+                        "11": {"skipped": {"at": "2026-12-01T08:00:00Z", "reason": "wip"}},
+                        "14": {"action": "WAIT", "at": "2026-12-01T10:00:00Z"},
+                    }
+                }
+            )
+        )
+        prs = [
+            {
+                "number": 15,
+                "author": {"login": "Alice"},
+                "headRefOid": "newsha",
+                "reviews": [
+                    {
+                        "author": {"login": "brett"},
+                        "state": "APPROVED",
+                        "submittedAt": "2026-12-01T08:00:00Z",
+                        "commit": {"oid": "oldsha"},
+                    }
+                ],
+                "latestReviews": [{"author": {"login": "brett"}, "state": "APPROVED"}],
+                "comments": [],
+            },
+            {
+                "number": 10,
+                "author": {"login": "Alice"},
+                "headRefOid": "sha10",
+                "reviews": [
+                    {
+                        "author": {"login": "brett"},
+                        "state": "APPROVED",
+                        "submittedAt": "2026-12-01T08:00:00Z",
+                        "commit": {"oid": "sha10"},
+                    },
+                    {
+                        "author": {"login": "brett"},
+                        "state": "COMMENTED",
+                        "submittedAt": "2026-12-01T09:00:00Z",
+                        "commit": {"oid": "sha10"},
+                    },
+                ],
+                "latestReviews": [{"author": {"login": "brett"}, "state": "APPROVED"}],
+                "comments": [],
+            },
+            {
+                "number": 11,
+                "author": {"login": "bob"},
+                "headRefOid": "sha11",
+                "reviews": [],
+                "latestReviews": [],
+                "comments": [],
+            },
+            {
+                "number": 12,
+                "author": {"login": "charlie"},
+                "headRefOid": "sha12",
+                "reviews": [],
+                "latestReviews": [],
+                "comments": [],
+            },
+            {
+                "number": 13,
+                "author": {"login": "bob"},
+                "headRefOid": "sha13",
+                "reviews": [
+                    {
+                        "author": {"login": "brett"},
+                        "state": "DISMISSED",
+                        "submittedAt": "2026-12-01T08:00:00Z",
+                        "commit": {"oid": "sha13"},
+                    }
+                ],
+                "latestReviews": [{"author": {"login": "brett"}, "state": "DISMISSED"}],
+                "comments": [],
+            },
+            {
+                "number": 14,
+                "author": {"login": "alice"},
+                "headRefOid": "sha14",
+                "reviews": [
+                    {
+                        "author": {"login": "brett"},
+                        "state": "COMMENTED",
+                        "submittedAt": "2026-12-01T11:30:00Z",
+                        "commit": {"oid": "sha14"},
+                    }
+                ],
+                "latestReviews": [],
+                "comments": [
+                    {
+                        "author": {"login": "alice"},
+                        "createdAt": "2026-12-01T09:00:00Z",
+                        "updatedAt": None,
+                    },
+                    {
+                        "author": {"login": "github-actions"},
+                        "createdAt": "2026-12-01T11:00:00Z",
+                        "updatedAt": None,
+                    },
+                ],
+            },
+            {
+                "number": 16,
+                "author": {"login": "brett"},
+                "headRefOid": "sha16",
+                "reviews": [],
+                "latestReviews": [],
+                "comments": [],
+            },
+        ]
+        prs_file.write_text(json.dumps(prs))
+        env = {
+            **self.environment,
+            "PATH": f"{fake_bin}:{self.environment['PATH']}",
+            "FAKE_PRS_FILE": str(prs_file),
+            "PR_REVIEW_STATE": str(state_file),
+            "REVIEW_AUTHORS": "alice, bob",
+        }
+
+        first = subprocess.run(
+            ["ai/.bin/pr-review-gate", "--repo", "acme/app", "--since", "2026-11-28"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(
+            [
+                '[13,"sha13","DISMISSED",null]',
+                '[14,"sha14",null,null]',
+                '[15,"newsha","APPROVED",null]',
+            ],
+            first.stdout.splitlines(),
+        )
+
+        # A human comment strictly after WAIT's `at` updates PR #14's fingerprint.
+        prs[5]["comments"].append(
+            {
+                "author": {"login": "alice"},
+                "createdAt": "2026-12-01T12:00:00Z",
+                "updatedAt": None,
+            }
+        )
+        prs_file.write_text(json.dumps(prs))
+        second = subprocess.run(
+            ["ai/.bin/pr-review-gate", "--repo", "acme/app", "--since", "2026-11-28"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertIn('[14,"sha14",null,"2026-12-01T12:00:00Z"]', second.stdout.splitlines())
+
+        # Wildcard REVIEW_AUTHORS includes charlie (#12) and excludes @me (#16).
+        wildcard = subprocess.run(
+            ["ai/.bin/pr-review-gate", "--repo", "acme/app", "--authors", "*"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        numbers = [json.loads(line)[0] for line in wildcard.stdout.splitlines()]
+        self.assertEqual([12, 13, 14, 15], numbers)
+
+    def test_agent_job_prunes_subset_and_clears_empty_gate_state(self) -> None:
+        fake_bin = self.home / "fake-agent-job-bin"
+        fake_bin.mkdir()
+        home_bin = self.home / ".bin"
+        home_bin.mkdir()
+        log = self.home / "agent-calls.log"
+        gate_file = self.home / "gate.out"
+
+        herdr = fake_bin / "herdr"
+        herdr.write_text(
+            "#!/usr/bin/env bash\n"
+            "echo '{\"error\":{\"code\":\"agent_not_found\"}}' >&2\n"
+            "exit 1\n"
+        )
+        herdr.chmod(0o755)
+        gh = fake_bin / "gh"
+        gh.write_text("#!/usr/bin/env bash\nprintf 'acme/app\\n'\n")
+        gh.chmod(0o755)
+        fake_agent = home_bin / "agent"
+        fake_agent.write_text(
+            "#!/usr/bin/env bash\n"
+            "printf '%s\\n' \"$*\" >> \"$AGENT_CALLS_LOG\"\n"
+        )
+        fake_agent.chmod(0o755)
+
+        project = self.home / "demo-repo"
+        project.mkdir()
+        env = {
+            **self.environment,
+            "PATH": f"{fake_bin}:{self.environment['PATH']}",
+            "XDG_STATE_HOME": str(self.home / "state"),
+            "AGENT_CALLS_LOG": str(log),
+            "GATE_FILE": str(gate_file),
+        }
+
+        def run_job(expected_code: int) -> subprocess.CompletedProcess[str]:
+            result = subprocess.run(
+                [
+                    str(ROOT / "ai/.bin/agent-job"),
+                    "launch",
+                    "review",
+                    "/skill:pr-review repo:{repo} updated:>={today-7}",
+                    'cat "$GATE_FILE"',
+                ],
+                cwd=project,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(expected_code, result.returncode, result.stdout + result.stderr)
+            return result
+
+        gate_file.write_text('[10,"a",null,null]\n[11,"b",null,null]\n')
+        run_job(0)
+        calls = log.read_text().splitlines()
+        self.assertEqual(1, len(calls))
+        self.assertIn("repo:acme/app updated:>=", calls[0])
+        self.assertNotIn("{today-7}", calls[0])
+
+        # Dropping PR #10 (merged/approved) is a subset -> noop, and prunes #10 from state.
+        gate_file.write_text('[11,"b",null,null]\n')
+        run_job(3)
+        self.assertEqual(1, len(log.read_text().splitlines()))
+
+        # Reopening PR #10 at the same SHA triggers because #10 was pruned.
+        gate_file.write_text('[10,"a",null,null]\n[11,"b",null,null]\n')
+        run_job(0)
+        self.assertEqual(2, len(log.read_text().splitlines()))
+
+        # Empty gate clears saved state so a later reopen at the same SHA still triggers.
+        gate_file.write_text("")
+        run_job(3)
+        gate_file.write_text('[10,"a",null,null]\n')
+        run_job(0)
+        self.assertEqual(3, len(log.read_text().splitlines()))
+
 
 if __name__ == "__main__":
     unittest.main()

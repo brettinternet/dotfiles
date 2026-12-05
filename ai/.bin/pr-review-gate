@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Print a deterministic per-PR fingerprint for open review candidates.
+
+Usage:
+  pr-review-gate --repo OWNER/REPO [--since YYYY-MM-DD] [--authors SPEC] [--search QUALIFIERS]
+
+Reads REVIEW_AUTHORS (required unless --authors is passed) and REVIEW_SEARCH (optional)
+from the environment. Emits one compact JSON line per candidate PR sorted by PR number,
+or nothing when no PR needs attention.
+
+Skips PRs marked `skipped` in ~/.local/state/pr-review.json (override with PR_REVIEW_STATE)
+and PRs whose current headRefOid already has an active APPROVED review from the
+authenticated GitHub user. Replaces raw updatedAt with semantic signals so posting our own
+review, labels, or bot chatter do not trigger echo runs.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+KNOWN_BOTS = frozenset(
+    {
+        "codecov",
+        "coderabbitai",
+        "copilot-pull-request-reviewer",
+        "dependabot",
+        "github-actions",
+        "linear",
+        "mergify",
+        "netlify",
+        "renovate",
+        "sentry-io",
+        "sonarcloud",
+        "vercel",
+    }
+)
+OPINION_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
+
+
+def run_gh(*args: str) -> str:
+    result = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+        raise RuntimeError(f"gh {' '.join(args[:3])} failed: {detail}")
+    return result.stdout
+
+
+def login_of(item: dict) -> str:
+    author = item.get("author")
+    if not isinstance(author, dict):
+        return ""
+    return str(author.get("login") or "").lower()
+
+
+def is_bot_login(login: str) -> bool:
+    if not login:
+        return True
+    return login.endswith("[bot]") or login.endswith("-bot") or login in KNOWN_BOTS
+
+
+def load_review_state() -> dict:
+    override = os.environ.get("PR_REVIEW_STATE")
+    path = Path(override) if override else Path.home() / ".local/state/pr-review.json"
+    if not path.exists() or path.stat().st_size == 0:
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"invalid pr-review state (expected JSON object): {path}")
+    return data
+
+
+def resolve_viewer() -> str:
+    login = run_gh("api", "user", "--jq", ".login").strip().lower()
+    if not login:
+        raise RuntimeError("cannot resolve authenticated GitHub login")
+    return login
+
+
+def author_matches(pr: dict, *, authors_spec: str, viewer: str) -> bool:
+    author = login_of(pr)
+    if authors_spec == "*":
+        return bool(author) and author != viewer
+    allowed = {
+        viewer if token == "@me" else token
+        for token in (part.strip().lower() for part in authors_spec.replace(",", " ").split())
+        if token
+    }
+    return author in allowed
+
+
+def my_review_status(pr: dict, viewer: str) -> tuple[str | None, bool]:
+    """Return (latest_non_comment_state, approved_current_head)."""
+    head_oid = str(pr.get("headRefOid") or "")
+    reviews = [
+        r
+        for r in (pr.get("reviews") or [])
+        if isinstance(r, dict)
+        and login_of(r) == viewer
+        and r.get("state") in OPINION_STATES
+    ]
+    reviews.sort(key=lambda r: str(r.get("submittedAt") or ""))
+
+    latest_opinion = None
+    for r in pr.get("latestReviews") or []:
+        if (
+            isinstance(r, dict)
+            and login_of(r) == viewer
+            and r.get("state") in OPINION_STATES
+        ):
+            latest_opinion = str(r["state"])
+
+    state = latest_opinion or (str(reviews[-1]["state"]) if reviews else None)
+    approved_head = False
+    if state == "APPROVED" and reviews and reviews[-1].get("state") == "APPROVED":
+        commit = reviews[-1].get("commit")
+        reviewed_oid = str(commit.get("oid") or "") if isinstance(commit, dict) else ""
+        approved_head = bool(head_oid) and reviewed_oid == head_oid
+    return state, approved_head
+
+
+def latest_external_discussion(pr: dict, *, viewer: str, after: str) -> str | None:
+    """Latest timestamp after `after` from a non-viewer, non-bot review or comment."""
+    timestamps: list[str] = []
+    for review in pr.get("reviews") or []:
+        if not isinstance(review, dict):
+            continue
+        if review.get("state") == "PENDING":
+            continue
+        author = login_of(review)
+        if author == viewer or is_bot_login(author):
+            continue
+        ts = str(review.get("submittedAt") or "")
+        if ts and (not after or ts > after):
+            timestamps.append(ts)
+    for comment in pr.get("comments") or []:
+        if not isinstance(comment, dict):
+            continue
+        author = login_of(comment)
+        if author == viewer or is_bot_login(author):
+            continue
+        ts = str(comment.get("updatedAt") or comment.get("createdAt") or "")
+        if ts and (not after or ts > after):
+            timestamps.append(ts)
+    return max(timestamps) if timestamps else None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="pr-review-gate")
+    parser.add_argument("--repo", required=True, help="GitHub OWNER/REPO")
+    parser.add_argument("--since", default="", help="Minimum updated date (YYYY-MM-DD)")
+    parser.add_argument(
+        "--authors",
+        default=None,
+        help="Comma-separated logins or '*' (default: REVIEW_AUTHORS env)",
+    )
+    parser.add_argument(
+        "--search",
+        default=None,
+        help="Extra gh search qualifiers (default: REVIEW_SEARCH env)",
+    )
+    args = parser.parse_args()
+
+    authors_spec = (
+        args.authors if args.authors is not None else os.environ.get("REVIEW_AUTHORS", "")
+    ).strip()
+    if not authors_spec:
+        print("pr-review-gate: REVIEW_AUTHORS is unset or empty", file=sys.stderr)
+        return 1
+    extra_search = (
+        args.search if args.search is not None else os.environ.get("REVIEW_SEARCH", "")
+    ).strip()
+
+    try:
+        viewer = resolve_viewer()
+        state = load_review_state()
+        repo_state = state.get(args.repo, {})
+        if not isinstance(repo_state, dict):
+            repo_state = {}
+
+        allowed_tokens = (
+            []
+            if authors_spec == "*"
+            else [
+                token
+                for token in (part.strip() for part in authors_spec.replace(",", " ").split())
+                if token
+            ]
+        )
+        search_parts = ["draft:false"]
+        if args.since:
+            search_parts.append(f"updated:>={args.since}")
+        if authors_spec == "*":
+            search_parts.append("-author:@me")
+        elif len(allowed_tokens) == 1:
+            search_parts.append(f"author:{allowed_tokens[0]}")
+        if extra_search:
+            search_parts.append(extra_search)
+
+        raw = run_gh(
+            "pr",
+            "list",
+            "--repo",
+            args.repo,
+            "--state",
+            "open",
+            "--limit",
+            "1000",
+            "--search",
+            " ".join(search_parts),
+            "--json",
+            "number,author,headRefOid,reviews,latestReviews,comments",
+        )
+        prs = json.loads(raw)
+        if not isinstance(prs, list):
+            raise ValueError("gh pr list returned non-list JSON")
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"pr-review-gate: {error}", file=sys.stderr)
+        return 1
+
+    rows: list[tuple[int, list[object]]] = []
+    for pr in prs:
+        if not isinstance(pr, dict):
+            continue
+        if not author_matches(pr, authors_spec=authors_spec, viewer=viewer):
+            continue
+        number = pr.get("number")
+        if not isinstance(number, int):
+            continue
+        entry = repo_state.get(str(number))
+        if isinstance(entry, dict) and entry.get("skipped"):
+            continue
+        my_state, approved_head = my_review_status(pr, viewer)
+        if approved_head:
+            continue
+        wait_ts = None
+        if isinstance(entry, dict) and entry.get("action") == "WAIT":
+            wait_ts = latest_external_discussion(
+                pr, viewer=viewer, after=str(entry.get("at") or "")
+            )
+        rows.append((number, [number, str(pr.get("headRefOid") or ""), my_state, wait_ts]))
+
+    for _, row in sorted(rows, key=lambda item: item[0]):
+        print(json.dumps(row, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
