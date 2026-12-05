@@ -354,19 +354,17 @@ class AiInstallTests(unittest.TestCase):
         fake_pi.chmod(0o755)
         self.environment["PATH"] = f"{fake_bin}:{self.environment['PATH']}"
 
+        fast = json.loads((ROOT / "ai/pi/launchers.json").read_text())["fast"]
         listed = self.run_command("ai/.bin/p", "list")
-        self.assertIn(
-            "fast\topenrouter/deepseek/deepseek-v4-flash-0731:high\n",
-            listed.stdout,
-        )
+        self.assertIn(f"fast\t{fast['model']}:{fast['thinking']}\n", listed.stdout)
 
         launched = self.run_command("ai/.bin/p", "fast", "--no-session", "Fix it")
         self.assertEqual(
             [
                 "--model",
-                "openrouter/deepseek/deepseek-v4-flash-0731",
+                fast["model"],
                 "--thinking",
-                "high",
+                fast["thinking"],
                 "--no-session",
                 "Fix it",
             ],

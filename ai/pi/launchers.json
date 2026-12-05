@@ -1,6 +1,6 @@
 {
   "fast": {
-    "model": "openrouter/deepseek/deepseek-v4-flash-0731",
+    "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
     "thinking": "high"
   },
   "oracle": {
