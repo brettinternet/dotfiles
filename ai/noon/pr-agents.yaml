@@ -12,15 +12,18 @@ jobs:
   fetch:
     description: Fetch and prune origin
     schedule: "*/15 6-16 * * 1-4"
+    parallel: true
     run: [git, fetch, --quiet, --prune, origin]
     timeout: 5m
     missed: skip
 
   babysit:
     description: One PR babysitter pass whenever my non-draft PRs change
-    schedule: "${BABYSIT_SCHEDULE:-0 7,9,11,13 * * 1-4}"
+    schedule: "${BABYSIT_SCHEDULE:-30 7,9,11,13 * * 1-4}"
     parallel: true
-    jitter: "${BABYSIT_JITTER:-15m}"
+    splay: "${BABYSIT_SPLAY:-20m}"
+    jitter: "${BABYSIT_JITTER:-10m}"
+    overlap: queue
     env_file: .git/noon.d/pr-agents.env
     run:
       - agent-job
@@ -32,8 +35,8 @@ jobs:
       - >-
         gh pr list --author @me --state open --search draft:false
         --json number,headRefOid,updatedAt,mergeable,reviewDecision,statusCheckRollup
-        --jq 'if length == 0 then empty else map([.number, .headRefOid, .updatedAt, .mergeable, .reviewDecision,
-        ([.statusCheckRollup[] | (.conclusion | select(. != "")) // .status // .state] | unique)]) | tojson end'
+        --jq 'sort_by(.number) | .[] | [.number, .headRefOid, .updatedAt, .mergeable, .reviewDecision,
+        ([.statusCheckRollup[] | (.conclusion | select(. != "")) // .status // .state] | unique)] | tojson'
     noop_exit_code: 3
     timeout: "${AGENT_JOB_TIMEOUT:-3h}"
     on_failure: [noon-notify]
@@ -43,7 +46,9 @@ jobs:
     description: One PR review pass whenever matching PRs by REVIEW_AUTHORS change
     schedule: "${REVIEW_SCHEDULE:-0 6-13 * * 1-4}"
     parallel: true
+    splay: "${REVIEW_SPLAY:-30m}"
     jitter: "${REVIEW_JITTER:-15m}"
+    overlap: queue
     env_file: .git/noon.d/pr-agents.env
     run:
       - agent-job
@@ -52,13 +57,9 @@ jobs:
       - /skill:pr-review {pr} -- {env?:REVIEW_INSTRUCTIONS}
       - review
       - >-
-        /skill:pr-review repo:{repo} archived:false draft:false updated:>={yesterday} author:{env:REVIEW_AUTHORS} {env?:REVIEW_SEARCH}
+        /skill:pr-review repo:{repo} archived:false draft:false updated:>={today-7} author:{env:REVIEW_AUTHORS} {env?:REVIEW_SEARCH}
         -- {env?:REVIEW_INSTRUCTIONS}
-      - >-
-        set -ef; base="draft:false updated:>={yesterday} ${REVIEW_SEARCH:-}"; if [ "$REVIEW_AUTHORS" = "*" ]; then searches=("$base -author:@me");
-        else searches=(); for author in ${REVIEW_AUTHORS//,/ }; do searches+=("$base author:$author"); done; fi;
-        for search in "${searches[@]}"; do gh pr list --state open --limit 1000 --search "$search"
-        --json number,headRefOid,updatedAt --jq '.[] | [.number, .headRefOid, .updatedAt] | tojson'; done
+      - pr-review-gate --repo {repo} --since {today-7}
     noop_exit_code: 3
     timeout: "${AGENT_JOB_TIMEOUT:-3h}"
     on_failure: [noon-notify]

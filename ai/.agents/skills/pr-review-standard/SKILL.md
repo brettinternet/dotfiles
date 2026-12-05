@@ -32,11 +32,11 @@ Drop speculation, style preferences, pre-existing problems, duplicate concerns, 
 
 ## Verification and refutation
 
-Before choosing an action, try to disprove each candidate finding against the PR's current head, not the diff alone. List every assumption it depends on: that the trigger can occur, the path is reachable, nothing upstream prevents it, nothing downstream recovers, and the behavior is unintended.
+Before choosing an action, try to disprove each candidate finding against the PR's current head, not the diff alone. Never assume the current working tree matches the PR head: fetch `pull/<n>/head` (`git fetch --no-tags origin pull/<n>/head`) and inspect surrounding code at `<head-sha>` with `git show <head-sha>:<path>` or `git grep <pattern> <head-sha>` (or `gh api` when outside a matching clone). List every assumption it depends on: that the trigger can occur, the path is reachable, nothing upstream prevents it, nothing downstream recovers, and the behavior is unintended.
 
-Confirm each assumption from code you have read: a concrete caller or entry point that produces the trigger; no validation, type, framework, middleware, schema, or test that already prevents or handles it; and no PR description, discussion, or test showing the behavior is intended. Run an existing test or type check when that settles a fact cheaply.
+Confirm each assumption from code you have read: a concrete caller or entry point that produces the trigger; no validation, type, framework, middleware, schema, or test that already prevents or handles it; and no PR description, discussion, or test showing the behavior is intended. Run an existing test or type check when that settles a fact cheaply and the current checkout is clean and at `<head-sha>`.
 
-Then give each surviving finding, with only the PR reference and the finding, to a fresh-context `reviewer` told to refute it from code, and drop it if they do. Drop any finding that rests on an unconfirmed assumption: a false positive costs more than a missed finding, and asking the author is not a substitute for checking.
+Then give each surviving finding, with only the PR reference, exact `<head-sha>`, and the finding, to a fresh-context `reviewer` told to refute it from code at `<head-sha>` (not the local working tree), and drop it if they do. Drop any finding that rests on an unconfirmed assumption: a false positive costs more than a missed finding, and asking the author is not a substitute for checking.
 
 ## Action selection and CI
 
