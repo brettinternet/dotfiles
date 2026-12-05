@@ -1,6 +1,6 @@
 ---
 name: pr-review-standard
-description: Shared PR review rubric for pr-review and pr-review-draft: operating context, finding bar, refutation, CI handling, action selection, and comment hygiene.
+description: "Shared PR review rubric for pr-review and pr-review-draft: operating context, finding bar, refutation, CI handling, action selection, and comment hygiene."
 disable-model-invocation: true
 ---
 
