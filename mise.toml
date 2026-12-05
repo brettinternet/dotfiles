@@ -2,7 +2,7 @@
 
 [tools]
 prettier = "latest"
-gitleaks = "latest"
+betterleaks = "latest"
 lefthook = "latest"
 shellcheck = "latest"
 task = "latest"
