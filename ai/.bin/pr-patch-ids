@@ -1,15 +1,33 @@
 #!/usr/bin/env bash
-# Print `patch_id<TAB>sha<TAB>subject` for each non-merge commit of a PR.
+# Print `patch_id<TAB>sha<TAB>subject` for each non-merge commit of a PR,
+# or with `--diff`, the single whole-PR diff patch ID.
 #   pr-patch-ids OWNER/REPO PR
-# Patch IDs come from `git patch-id --stable`, so they survive rebases but change with content.
+#   pr-patch-ids --diff OWNER/REPO PR
+# Patch IDs come from `git patch-id --stable`, so they survive rebases and clean merges
+# while changing when commit content or conflict resolutions change.
 set -euo pipefail
 
+mode=commits
+if [ "${1:-}" = "--diff" ]; then
+  mode="diff"
+  shift
+fi
 if [ $# -ne 2 ]; then
-  printf 'usage: %s OWNER/REPO PR\n' "${0##*/}" >&2
+  printf 'usage: %s [--diff] OWNER/REPO PR\n' "${0##*/}" >&2
   exit 2
 fi
 repo=$1
 pr=$2
+
+if [ "$mode" = diff ]; then
+  patch_id=$(gh api "repos/$repo/pulls/$pr" -H 'Accept: application/vnd.github.diff' |
+    git patch-id --stable | cut -d' ' -f1)
+  if [ -z "$patch_id" ]; then
+    patch_id=$(gh api "repos/$repo/pulls/$pr" --jq .head.sha)
+  fi
+  printf '%s\n' "$patch_id"
+  exit 0
+fi
 
 gh api --paginate "repos/$repo/pulls/$pr/commits" \
   --jq '.[] | select((.parents | length) == 1) | [.sha, (.commit.message | split("\n")[0])] | @tsv' |

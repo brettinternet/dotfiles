@@ -1,11 +1,11 @@
 ---
 name: worklease
-description: Coordinate explicitly requested concurrent work with Worklease.
+description: Coordinate concurrent work with Worklease when explicitly requested, supervised by worklease run, or configured by backlog/repository coordination.
 ---
 
 # Worklease
 
-Use this skill only when the user explicitly requests Worklease.
+Use this skill when the user explicitly requests Worklease, when `WORKLEASE_RUN_ID` is set, or when repository/backlog configuration (`backlog.yaml`, Worklease queue views) delegates claim or session handling to it.
 
 Run `worklease instructions safety` before acquiring or managing a claim and treat its output as authoritative. When running inside a repeated autonomous loop also run `worklease instructions loop` and follow its output. Do not load the loop instructions for ordinary one-shot work.
 

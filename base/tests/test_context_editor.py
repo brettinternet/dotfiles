@@ -144,7 +144,7 @@ case "$1:$2" in
     printf '%s\\n' '{"result":{"tab":{"tab_id":"w1:t2"},"root_pane":{"pane_id":"w1:p3"}}}'
     ;;
   pane:run)
-    PATH=/usr/bin:/bin /bin/bash -c "$4" &
+    PATH=/usr/bin:/bin /bin/bash -c "$4" >/dev/null 2>&1 &
     ;;
   pane:close|tab:close)
     ;;
@@ -636,6 +636,107 @@ fi
         completed = self.run_editor("elsewhere", expected_code=1)
 
         self.assertIn("unknown mode 'elsewhere'", completed.stderr)
+
+    def test_no_wait_launches_herdr_pane_without_blocking_or_closing(self) -> None:
+        self.install_herdr()
+        self.write_command(
+            "nvim",
+            """#!/bin/sh
+printf 'nvim:%s\n' "$*" >>"$CONTEXT_EDITOR_TEST_LOG"
+sleep 5
+""",
+        )
+
+        completed = subprocess.run(
+            [str(EDITOR), "--no-terminal", "--no-wait", str(self.prompt)],
+            text=True,
+            capture_output=True,
+            cwd=ROOT,
+            env={
+                **self.environment,
+                "HERDR_ENV": "1",
+                "HERDR_PANE_ID": "w1:p1",
+            },
+            check=False,
+            timeout=3,
+        )
+
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        calls = self.calls()
+        self.assertTrue(
+            any(call.startswith("herdr:pane run w1:p2 exec ") for call in calls),
+            calls,
+        )
+        self.assertNotIn("herdr:pane close w1:p2", calls)
+
+    def test_no_wait_launches_tmux_ghostty_and_code_without_wait(self) -> None:
+        self.install_tmux()
+        completed = subprocess.run(
+            [str(EDITOR), "--no-wait", "--mode", "tmux-pane", str(self.prompt)],
+            text=True,
+            capture_output=True,
+            cwd=ROOT,
+            env={
+                **self.environment,
+                "TMUX": "/tmp/tmux/default,1,0",
+                "TMUX_PANE": "%1",
+            },
+            check=False,
+            timeout=5,
+        )
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertNotIn("tmux:kill-pane -t %2", self.calls())
+
+        self.log.unlink()
+        ghostty = self.root / "Ghostty.app"
+        ghostty.mkdir()
+        self.write_command("uname", "#!/bin/sh\nprintf 'Darwin\\n'\n")
+        self.write_command(
+            "osascript",
+            """#!/bin/sh
+printf 'osascript:%s\n' "$*" >>"$CONTEXT_EDITOR_TEST_LOG"
+printf 'terminal-1\n'
+""",
+        )
+        completed = subprocess.run(
+            [str(EDITOR), "--no-wait", "--mode", "ghostty", str(self.prompt)],
+            text=True,
+            capture_output=True,
+            cwd=ROOT,
+            env={**self.environment, "CONTEXT_EDITOR_GHOSTTY_APP": str(ghostty)},
+            check=False,
+            timeout=5,
+        )
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertNotIn("osascript:- terminal-1", self.calls())
+
+        self.log.unlink()
+        completed = subprocess.run(
+            [str(EDITOR), "--no-wait", "--mode", "code", str(self.prompt)],
+            text=True,
+            capture_output=True,
+            cwd=ROOT,
+            env=self.environment,
+            check=False,
+            timeout=5,
+        )
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertEqual([f"code:{self.prompt}"], self.calls())
+
+    def test_no_wait_refuses_foreground_terminal(self) -> None:
+        completed = subprocess.run(
+            [str(EDITOR), "--no-wait", "--mode", "terminal", str(self.prompt)],
+            text=True,
+            capture_output=True,
+            cwd=ROOT,
+            env=self.environment,
+            check=False,
+            timeout=5,
+        )
+
+        self.assertEqual(1, completed.returncode)
+        self.assertIn("--no-wait cannot be used with foreground terminal mode", completed.stderr)
+        self.assertEqual([], self.calls())
 
 
 if __name__ == "__main__":

@@ -118,6 +118,11 @@ class AiInstallTests(unittest.TestCase):
                 metadata = self.load_yaml(text.split("---\n", 2)[1])
                 self.assertIsInstance(metadata, dict)
                 self.assertEqual(skill.parent.name, metadata["name"])
+                self.assertIs(True, metadata["disable-model-invocation"])
+        work_status = (self.home / ".agents/skills/work-status/SKILL.md").read_text()
+        self.assertNotIn("$ARGUMENTS", work_status)
+        pr_review = (self.home / ".agents/skills/pr-review/SKILL.md").read_text()
+        self.assertIn("`/skill:pr-review`", pr_review)
 
     def test_command_adapters_refuse_unmanaged_targets(self) -> None:
         skill_dir = self.home / ".agents/skills/pr-review-draft"
@@ -138,11 +143,18 @@ class AiInstallTests(unittest.TestCase):
             ".claude/agents",
             ".pi/agent/agents",
         )
-        for role in ("executor", "oracle", "reviewer", "verifier"):
+        for role in (
+            "executor",
+            "oracle",
+            "reviewer",
+            "thermo-nuclear-code-quality-review",
+            "verifier",
+        ):
             generated = [self.home / directory / f"{role}.md" for directory in shared_harnesses]
             self.assertTrue(all(path.is_file() for path in generated), role)
             bodies = [self.agent_body(path) for path in generated]
             self.assertTrue(all(body == bodies[0] for body in bodies[1:]), role)
+            self.assertTrue((self.home / f".codex/agents/{role}.toml").is_file(), role)
 
         self.assertTrue((self.home / ".codex/agents/executor.toml").is_file())
         manifest = self.load_yaml((ROOT / "ai/manifest.yaml").read_text())
@@ -786,6 +798,116 @@ class AiInstallTests(unittest.TestCase):
         self.assertFalse((self.home / ".claude/agents/executor.md").exists())
         self.assertFalse((self.home / ".codex/agents/executor.toml").exists())
         self.assertEqual(before, self.repository_status())
+
+    def test_pr_loop_state_serializes_concurrent_updates_atomically(self) -> None:
+        state_file = self.home / "state/pr-babysit-loop.json"
+        env = {**self.environment, "PR_LOOP_STATE": str(state_file)}
+
+        processes = [
+            subprocess.Popen(
+                [
+                    "ai/.bin/pr-loop-state",
+                    "babysit",
+                    "set",
+                    f"acme/app#{index}",
+                    "--json",
+                    json.dumps({"last_activity_at": f"2026-08-12T00:0{index}:00Z"}),
+                ],
+                cwd=ROOT,
+                env=env,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            for index in range(6)
+        ]
+        for proc in processes:
+            out, err = proc.communicate(timeout=10)
+            self.assertEqual(0, proc.returncode, out + err)
+
+        dumped = subprocess.run(
+            ["ai/.bin/pr-loop-state", "babysit", "dump"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        data = json.loads(dumped.stdout)
+        self.assertEqual({f"acme/app#{i}" for i in range(6)}, set(data))
+
+        bad = subprocess.run(
+            ["ai/.bin/pr-loop-state", "babysit", "set", "acme/app#1", "--json", "[]"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(0, bad.returncode)
+
+        subprocess.run(
+            ["ai/.bin/pr-loop-state", "babysit", "delete", "acme/app#0"],
+            cwd=ROOT,
+            env=env,
+            check=True,
+        )
+        missing = subprocess.run(
+            ["ai/.bin/pr-loop-state", "babysit", "get", "acme/app#0"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual("null", missing.stdout.strip())
+
+    def test_pr_review_record_persists_whole_pr_diff_patch_id(self) -> None:
+        fake_bin = self.home / "fake-gh-bin"
+        fake_bin.mkdir()
+        gh = fake_bin / "gh"
+        gh.write_text(
+            """#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  *"repos/acme/app/pulls/42/commits"*)
+    printf 'abc123\\tfix bug\\n'
+    ;;
+  *"repos/acme/app/commits/abc123"*)
+    printf '%s\\n' 'diff --git a/a.txt b/a.txt' '--- a/a.txt' '+++ b/a.txt' '@@ -1 +1 @@' '-old' '+new'
+    ;;
+  *"repos/acme/app/pulls/42"*)
+    printf '%s\\n' 'diff --git a/a.txt b/a.txt' '--- a/a.txt' '+++ b/a.txt' '@@ -1 +1 @@' '-old' '+merged'
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+"""
+        )
+        gh.chmod(0o755)
+        state_file = self.home / "state/pr-review.json"
+        env = {
+            **self.environment,
+            "PATH": f"{fake_bin}:{self.environment['PATH']}",
+            "PR_REVIEW_STATE": str(state_file),
+        }
+
+        completed = subprocess.run(
+            ["ai/.bin/pr-review-record", "acme/app", "42", "APPROVE"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+
+        entry = json.loads(state_file.read_text())["acme/app"]["42"]
+        self.assertEqual("APPROVE", entry["action"])
+        self.assertEqual(1, len(entry["patch_ids"]))
+        self.assertTrue(entry["pr_patch_id"])
+        self.assertNotEqual(entry["patch_ids"][0], entry["pr_patch_id"])
 
 
 if __name__ == "__main__":

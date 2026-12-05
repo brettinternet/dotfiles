@@ -1,6 +1,6 @@
 ---
 description: Emit a scannable standup report of your GitHub and backlog activity for a daily or weekly window
-argument-hint: '[daily|weekly|Nd|YYYY-MM-DD[..YYYY-MM-DD]] [repo:owner/name|org:name]'
+argument-hint: '[daily|weekly|Nd|YYYY-MM-DD[..YYYY-MM-DD]] [repo:owner/name|org:name|user:name]'
 ---
 
 Report what the user did, what is in progress, and what is blocked, for a standup
@@ -25,25 +25,28 @@ Parse `$ARGUMENTS`. Time tokens, first match wins:
 Scope tokens are passed through as GitHub qualifiers: `repo:owner/name`,
 `org:name`, `user:name`. Without one, the report is org-wide across every repo
 the user touched. Reject any other token with the usage line
-`/standup [daily|weekly|Nd|YYYY-MM-DD[..YYYY-MM-DD]] [repo:owner/name|org:name]`.
+`/standup [daily|weekly|Nd|YYYY-MM-DD[..YYYY-MM-DD]] [repo:owner/name|org:name|user:name]`.
 
-Resolve dates with `date`, not by reasoning about the calendar. GitHub returns
-UTC; render every time in the local zone.
+Resolve dates with `date`, not by reasoning about the calendar. GitHub search
+evaluates bare dates in UTC, so format `$FROM_ISO`/`$TO_ISO` with the local
+timezone offset (for example `2026-08-12T00:00:00-07:00`) and render every time
+in the local zone.
 
 ## Collect
 
 Resolve the login once: `gh api user --jq .login`. Then make one GraphQL call —
 `@me` works in search qualifiers, but `reviews(author:)` needs the literal
-login. `$SCOPE` is the scope qualifier or empty. `$FROM`/`$TO` are the window
-bounds as `YYYY-MM-DD`. `$SINCE` is the earlier of `$FROM` and 14 days ago, so a
-PR that has been sitting in review since last week still shows as in progress.
+login. `$SCOPE` is the scope qualifier or empty. `$FROM_ISO`/`$TO_ISO` are the
+local-offset ISO-8601 window bounds (`$FROM` is the start date `YYYY-MM-DD`).
+`$SINCE` is the earlier of `$FROM` and 14 days ago, so a PR that has been
+sitting in review since last week still shows as in progress.
 
 ```sh
 gh api graphql \
-  -f merged="is:pr author:@me is:merged merged:$FROM..$TO $SCOPE" \
+  -f merged="is:pr author:@me is:merged merged:$FROM_ISO..$TO_ISO $SCOPE" \
   -f inprogress="is:pr author:@me is:open updated:>=$SINCE sort:updated-desc $SCOPE" \
   -f reviewed="is:pr reviewed-by:@me updated:>=$FROM sort:updated-desc $SCOPE" \
-  -f issues="is:issue assignee:@me is:closed closed:$FROM..$TO $SCOPE" \
+  -f issues="is:issue assignee:@me is:closed closed:$FROM_ISO..$TO_ISO $SCOPE" \
   -f me="$LOGIN" -f query='
 query($merged: String!, $inprogress: String!, $reviewed: String!, $issues: String!, $me: String!) {
   merged: search(query: $merged, type: ISSUE, first: 30) {
@@ -52,6 +55,7 @@ query($merged: String!, $inprogress: String!, $reviewed: String!, $issues: Strin
   inprogress: search(query: $inprogress, type: ISSUE, first: 30) {
     nodes { ... on PullRequest { number title url isDraft reviewDecision updatedAt
       repository { nameWithOwner }
+      labels(first: 20) { nodes { name } }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } }
   reviewed: search(query: $reviewed, type: ISSUE, first: 30) {
     nodes { ... on PullRequest { number title url state repository { nameWithOwner }
@@ -84,10 +88,11 @@ Emit exactly these five sections, in this order, always — an empty one prints
 ```
 # Standup — Tue Aug 12 → Wed Aug 13 (daily)
 
-## Merged to main
-| Ref | What | Landed |
+## Completed
+| Ref | What | Done |
 |---|---|---|
 | [app#10081](https://github.com/acme/app/pull/10081) | ticket due date stored as calendar date | ✅ 11:57 · +491/−34 |
+| [app#9942](https://github.com/acme/app/issues/9942) | timezone offset in export | ✅ 10:15 |
 
 ## In progress
 | Ref | What | State | Next |
@@ -128,7 +133,8 @@ Column and glyph vocabulary is closed. Do not invent new ones.
 - `Next` is ≤ 5 words, imperative.
 - `Author` is the PR author's display name when present, otherwise their GitHub
   username.
-- `Landed` is local `HH:MM` for a daily window, `Ddd HH:MM` for anything longer.
+- `Done` is local `HH:MM` for a daily window, `Ddd HH:MM` for anything longer,
+  plus `· +N/−N` for merged PRs (omitted for closed issues).
 - Blocked rows come from `CHANGES_REQUESTED`, a failing check rollup, a
   `blocked` label, a blocked backlog item, or a blocker you observed this
   session. A PR already listed in progress may repeat here — the blocker is the
@@ -137,9 +143,10 @@ Column and glyph vocabulary is closed. Do not invent new ones.
   backlog item, or in-session state. Write `_nothing queued_` rather than
   inventing plans.
 
-Sort Merged to main and Reviewed newest first; sort In progress by most blocking
-first (`🔴`, then `👀`, then `🟡`). Cap each table at 8 rows for a daily window
-and 12 for anything longer, then add one `+N more` row. Never silently truncate.
+Sort Completed and Reviewed newest first; sort In progress by most blocking
+first (`🔴`, then `⏳`, then `👀`, then `🔵`, then `🟡`). Cap each table at 8
+rows for a daily window and 12 for anything longer, then add one `+N more` row.
+Never silently truncate.
 
 For a window longer than a day, add a single line directly under the heading
 before the first section: `N merged · N open · N reviewed · N closed issues`.

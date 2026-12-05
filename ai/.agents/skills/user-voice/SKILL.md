@@ -1,6 +1,6 @@
 ---
 name: user-voice
-description: Draft human-facing external communication in the user's concise, clear, direct, plain voice; exclude agent-to-agent prompts and messages.
+description: Draft human-facing external communication (PR reviews, PR descriptions, issue/Linear comments, messages) in the user's concise, clear, direct, plain voice; exclude agent-to-agent prompts and messages.
 ---
 
 # User Voice

@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Atomically read and update pr-review-loop / pr-babysit-loop JSON state.
+
+Usage:
+  pr-loop-state <review|babysit> get <key>
+  pr-loop-state <review|babysit> set <key> [--json JSON]
+  pr-loop-state <review|babysit> delete <key>
+  pr-loop-state <review|babysit> dump
+
+Keeping state updates here serializes concurrent workers with flock and avoids
+agent-composed temp-file-and-mv chains against home state files.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+KINDS = {
+    "review": "pr-review-loop.json",
+    "babysit": "pr-babysit-loop.json",
+}
+
+
+def state_path(kind: str) -> Path:
+    override = os.environ.get("PR_LOOP_STATE")
+    if override:
+        return Path(override)
+    return Path.home() / ".local/state" / KINDS[kind]
+
+
+def load_state(path: Path) -> dict[str, object]:
+    if not path.exists() or path.stat().st_size == 0:
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SystemExit(f"invalid state file (expected JSON object): {path}")
+    return data
+
+
+def save_state(path: Path, data: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            tmp_path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="pr-loop-state")
+    parser.add_argument("kind", choices=sorted(KINDS))
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    get_parser = subparsers.add_parser("get")
+    get_parser.add_argument("key")
+
+    set_parser = subparsers.add_parser("set")
+    set_parser.add_argument("key")
+    set_parser.add_argument("--json", dest="payload", default=None)
+
+    delete_parser = subparsers.add_parser("delete")
+    delete_parser.add_argument("key")
+
+    subparsers.add_parser("dump")
+
+    args = parser.parse_args()
+    path = state_path(args.kind)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(f"{path.name}.lock")
+    lock_mode = fcntl.LOCK_EX if args.command in {"set", "delete"} else fcntl.LOCK_SH
+
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), lock_mode)
+        data = load_state(path)
+
+        if args.command == "dump":
+            json.dump(data, sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
+            return 0
+
+        if args.command == "get":
+            json.dump(data.get(args.key), sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
+            return 0
+
+        if args.command == "set":
+            raw = args.payload if args.payload is not None else sys.stdin.read()
+            try:
+                entry = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise SystemExit(f"invalid JSON payload: {exc}") from exc
+            if not isinstance(entry, dict):
+                raise SystemExit("entry payload must be a JSON object")
+            data[args.key] = entry
+            save_state(path, data)
+            return 0
+
+        if args.command == "delete":
+            if args.key in data:
+                del data[args.key]
+                save_state(path, data)
+            return 0
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
