@@ -26,12 +26,14 @@ fi
 branch=""
 dirty=""
 worktree=""
-if git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; then
+if git_dirs=$(git -C "$cwd" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null); then
   branch=$(git -C "$cwd" -c core.hooksPath=/dev/null symbolic-ref --short HEAD 2>/dev/null \
         || git -C "$cwd" rev-parse --short HEAD 2>/dev/null)
   dirty_count=$(git -C "$cwd" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
   [ "$dirty_count" -gt 0 ] && dirty="±$dirty_count"
-  case "$cwd" in *"/.trees/"*) worktree="⌥" ;; esac
+  git_dir=${git_dirs%%$'\n'*}
+  git_common_dir=${git_dirs#*$'\n'}
+  [ "$git_dir" != "$git_common_dir" ] && worktree="⌥"
 fi
 
 # Server up/down probe — cached 5s to keep statusline render fast.
