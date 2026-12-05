@@ -28,11 +28,7 @@ TITLE_CONFIG_FILE="$CONFIG_DIR/pi-title.jsonc"
 LEGACY_TITLE_SOURCE="$DOTFILES/ai/pi/pi-title.jsonc"
 PROGRESS_CONFIG_FILE="$CONFIG_DIR/pi-progress.jsonc"
 LEGACY_PROGRESS_SOURCE="$DOTFILES/ai/pi/pi-progress.jsonc"
-if [ -n "${PI_CODING_AGENT_DIR:-}" ]; then
-  WEB_SEARCH_CONFIG_FILE="$CONFIG_DIR/web-search.json"
-else
-  WEB_SEARCH_CONFIG_FILE="$HOME/.pi/web-search.json"
-fi
+WEB_SEARCH_CONFIG_FILE="$CONFIG_DIR/web-search.json"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 

@@ -1,7 +1,7 @@
 ---
 description: Explicitly requested maintainability audit for structural complexity, spaghetti growth, and missed code-judo simplifications. Applies the thermo-nuclear-code-quality-review skill as its rubric. Read-only - reports findings, never edits, commits, or posts.
 tools: claude pi codex
-pi-tools: read, grep, find, ls, bash
+pi-tools: read, grep, find, ls, bash, codemode
 read-only: true
 ---
 

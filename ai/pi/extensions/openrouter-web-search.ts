@@ -55,25 +55,96 @@ function collectResponse(value: unknown): { texts: string[]; urls: string[] } {
   return { texts, urls };
 }
 
+async function runSearch(
+  query: string,
+  modelId: string,
+  headers: Record<string, string>,
+  maxResults: number,
+  signal: AbortSignal | undefined,
+): Promise<{ query: string; answer: string; urls: string[] }> {
+  const response = await fetch(RESPONSES_URL, {
+    method: "POST",
+    headers,
+    signal,
+    body: JSON.stringify({
+      model: modelId,
+      input: query,
+      instructions:
+        "Search the web before answering. Give a concise answer grounded in the results and include source citations.",
+      tools: [
+        {
+          type: "openrouter:web_search",
+          parameters: {
+            engine: "perplexity",
+            max_results: maxResults,
+            max_total_results: maxResults,
+          },
+        },
+      ],
+      tool_choice: "required",
+      max_output_tokens: 4000,
+    }),
+  });
+
+  if (!response.ok) {
+    const detail = (await response.text()).trim().slice(0, 500);
+    throw new Error(
+      `OpenRouter web search failed (${response.status}): ${detail || response.statusText}`,
+    );
+  }
+
+  const payload: unknown = await response.json();
+  const { texts, urls } = collectResponse(payload);
+  if (texts.length === 0) {
+    throw new Error(`OpenRouter web search returned no answer text for query: ${query}`);
+  }
+
+  return {
+    query,
+    answer: texts.join("\n\n"),
+    urls: [...new Set(urls)],
+  };
+}
+
 export default function openRouterWebSearch(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "web_search",
     label: "Web Search",
     description:
-      "Search the web through OpenRouter using its Perplexity search engine. Returns a grounded answer and source URLs.",
+      "Search the web through OpenRouter using its Perplexity search engine. Accepts a single query or a queries array for parallel searches. Returns grounded answers and source URLs.",
     promptSnippet:
       "Use for current information and web research. Cite the returned source URLs.",
     parameters: Type.Object({
-      query: Type.String({ description: "Web search query" }),
+      query: Type.Optional(Type.String({ description: "Single web search query" })),
+      queries: Type.Optional(
+        Type.Array(Type.String({ minLength: 1 }), {
+          minItems: 1,
+          maxItems: 8,
+          description: "Multiple search queries to run in parallel",
+        }),
+      ),
       maxResults: Type.Optional(
         Type.Integer({
           minimum: 1,
           maximum: 20,
-          description: "Maximum search results (default: 5)",
+          description: "Maximum search results per query (default: 5)",
+        }),
+      ),
+      workflow: Type.Optional(
+        Type.String({
+          description: "Accepted for compatibility with researcher prompts; ignored.",
         }),
       ),
     }),
     async execute(_callId, params, signal, _onUpdate, ctx) {
+      const queries = [
+        ...(params.query?.trim() ? [params.query.trim()] : []),
+        ...(params.queries?.map((q) => q.trim()).filter(Boolean) ?? []),
+      ];
+      if (queries.length === 0) {
+        throw new Error("OpenRouter web search requires a non-empty `query` or `queries` array");
+      }
+
       const model = selectModel(ctx);
       const maxResults = params.maxResults ?? 5;
       const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
@@ -83,51 +154,21 @@ export default function openRouterWebSearch(pi: ExtensionAPI): void {
         );
       }
 
-      const response = await fetch(RESPONSES_URL, {
-        method: "POST",
-        headers: requestHeaders(auth.apiKey, auth.headers),
-        signal,
-        body: JSON.stringify({
-          model: model.id,
-          input: params.query,
-          instructions:
-            "Search the web before answering. Give a concise answer grounded in the results and include source citations.",
-          tools: [
-            {
-              type: "openrouter:web_search",
-              parameters: {
-                engine: "perplexity",
-                max_results: maxResults,
-                max_total_results: maxResults,
-              },
-            },
-          ],
-          tool_choice: "required",
-          max_output_tokens: 4000,
-        }),
-      });
+      const headers = requestHeaders(auth.apiKey, auth.headers);
+      const results = await Promise.all(
+        queries.map((query) => runSearch(query, model.id, headers, maxResults, signal)),
+      );
 
-      if (!response.ok) {
-        const detail = (await response.text()).trim().slice(0, 500);
-        throw new Error(
-          `OpenRouter web search failed (${response.status}): ${detail || response.statusText}`,
-        );
-      }
-
-      const payload: unknown = await response.json();
-      const { texts, urls } = collectResponse(payload);
-      if (texts.length === 0) {
-        throw new Error("OpenRouter web search returned no answer text");
-      }
-
-      const uniqueUrls = [...new Set(urls)];
-      const answer = texts.join("\n\n");
-      const sources = uniqueUrls.length > 0
-        ? `\n\nSources:\n${uniqueUrls.map((url) => `- ${url}`).join("\n")}`
+      const allUrls = [...new Set(results.flatMap((result) => result.urls))];
+      const body = results.length === 1
+        ? results[0].answer
+        : results.map((result) => `## ${result.query}\n\n${result.answer}`).join("\n\n---\n\n");
+      const sources = allUrls.length > 0
+        ? `\n\nSources:\n${allUrls.map((url) => `- ${url}`).join("\n")}`
         : "";
       return {
-        content: [{ type: "text", text: answer + sources }],
-        details: { model: model.id, engine: "perplexity", sources: uniqueUrls },
+        content: [{ type: "text", text: body + sources }],
+        details: { model: model.id, engine: "perplexity", queries, sources: allUrls },
       };
     },
   });
