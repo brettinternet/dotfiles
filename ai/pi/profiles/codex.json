@@ -50,7 +50,7 @@
       "enforce": true,
       "strict": true,
       "allow": [
-        "openai-codex/gpt-6-*"
+        "openai-codex/gpt-6*"
       ]
     }
   },

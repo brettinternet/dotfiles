@@ -169,6 +169,22 @@ for source in "$source_dir"/*.md; do
     printf 'Missing Pi agent tools in: %s\n' "$source" >&2
     exit 1
   fi
+  read_only=$(field "$source" read-only)
+  case "$read_only" in
+    '' | true | false) ;;
+    *)
+      printf 'Invalid read-only value in %s: %s\n' "$source" "$read_only" >&2
+      exit 1
+      ;;
+  esac
+  if [ "$read_only" = true ] && ships "$source" pi; then
+    case ",$(field "$source" pi-tools | tr -d ' ')," in
+      *,edit,* | *,write,*)
+        printf 'Read-only agent grants edit/write in pi-tools: %s\n' "$source" >&2
+        exit 1
+        ;;
+    esac
+  fi
 
   if ships "$source" claude; then require_managed "$claude_dir/$claude_name.md"; fi
   if ships "$source" pi; then require_managed "$pi_dir/$role.md"; fi
@@ -194,6 +210,7 @@ for source in "$source_dir"/*.md; do
 
   role=$(basename "$source" .md)
   description=$(field "$source" description)
+  read_only=$(field "$source" read-only)
   claude_name=$(field "$source" claude-name)
   [ -n "$claude_name" ] || claude_name=$role
 
@@ -207,6 +224,9 @@ for source in "$source_dir"/*.md; do
       printf 'description: %s\n' "$description"
       printf 'model: %s\n' "$model"
       printf 'effort: %s\n' "$effort"
+      if [ "$read_only" = true ]; then
+        printf '%s\n' 'disallowedTools: Write, Edit, NotebookEdit'
+      fi
       printf '%s\n\n' '---'
       body "$source"
     } > "$claude_dir/$claude_name.md"
@@ -244,6 +264,9 @@ for source in "$source_dir"/*.md; do
       printf '%s\n' "$codex_marker"
       printf 'model = "%s"\n' "$model"
       printf 'model_reasoning_effort = "%s"\n' "$effort"
+      if [ "$read_only" = true ]; then
+        printf '%s\n' 'sandbox_mode = "read-only"'
+      fi
       printf '%s\n\n' 'developer_instructions = """'
       body "$source"
       printf '%s\n' '"""'

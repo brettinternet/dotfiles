@@ -48,6 +48,7 @@ from herdr_launch import HerdrError, herdr_client, placed_pane
 KINDS = ("pi", "claude", "codex")
 LIVE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 DEFAULT_STARTUP_TIMEOUT = 30
+PI_LAUNCHERS_PATH = Path(__file__).resolve().parents[1] / "pi/launchers.json"
 
 EXAMPLES = """\
 examples:
@@ -86,6 +87,8 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
     action.add_argument("--list", action="store_true", help="list live agents and their locations as Herdr JSON")
     action.add_argument("--status", action="store_true", help="show the exact live NAME's status as Herdr JSON")
     parser.add_argument("-k", "--kind", choices=KINDS, default="pi", help="agent CLI (default: pi)")
+    parser.add_argument("--preset", metavar="NAME",
+                        help="Pi manifest launcher preset from ai/pi/launchers.json (only with -k pi)")
     parser.add_argument("-C", "--cwd", type=Path, default=Path.cwd(), metavar="DIR",
                         help="working directory (default: current)")
     parser.add_argument("-e", "--env", action="append", default=[], metavar="KEY[=VALUE]",
@@ -146,6 +149,8 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
             parser.error("Herdr session must not be blank")
         return args, native
 
+    if args.preset is not None and args.kind != "pi":
+        parser.error("--preset is only supported with -k pi")
     if args.retain_for is not None:
         if not args.close_on_done:
             parser.error("--retain-for requires --close-on-done")
@@ -477,6 +482,21 @@ def launch_herdr(args: argparse.Namespace, native: list[str], variables: dict[st
         raise SystemExit(143)
 
 
+def preset_arguments(name: str) -> list[str]:
+    launchers: dict[str, dict[str, object]] = json.loads(PI_LAUNCHERS_PATH.read_text(encoding="utf-8"))
+    if name not in launchers:
+        available = ", ".join(launchers)
+        raise ValueError(f"unknown Pi preset {name!r}; available: {available}")
+    launcher = launchers[name]
+    arguments: list[str] = []
+    if model := launcher.get("model"):
+        arguments.extend(["--model", str(model)])
+    if thinking := launcher.get("thinking"):
+        arguments.extend(["--thinking", str(thinking)])
+    arguments.extend(str(argument) for argument in launcher.get("args", []))
+    return arguments
+
+
 def main() -> int:
     args, native = arguments()
     try:
@@ -496,6 +516,8 @@ def main() -> int:
             close_agent(args)
             return 0
         variables = child_variables(args.env, args.name)
+        if args.preset is not None:
+            native = [*preset_arguments(args.preset), *native]
         if args.kind != "codex":  # Codex has no native --name; it gets AGENT_NAME only
             native = ["--name", args.name, *native]
         if args.dry_run:

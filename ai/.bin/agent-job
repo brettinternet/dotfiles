@@ -7,8 +7,9 @@
 #   agent-job close NAME                         close the agent once it's done or idle
 # GATE is a shell command printing a fingerprint of the pending work: empty output means
 # nothing to do, and a nonzero exit fails the run so a broken gate is not mistaken for idle.
-# A pass is skipped when the fingerprint matches the one taken before the last completed pass,
-# or while the previous pass is still working or blocked; a finished leftover pane is closed first.
+# A pass is skipped when every line of the fingerprint already appeared in the fingerprint taken
+# before the last completed pass (so merged or aged-out items do not re-trigger), or while the
+# previous pass is still working or blocked; a finished leftover pane is closed first.
 # A pass that blocks on the user notifies through noon-notify and keeps running until the answered
 # turn finishes, bounded by the job timeout.
 # A focused agent pane is never closed or replaced: launch and close skip, and a pass that finishes
@@ -31,8 +32,8 @@
 # AGENT_ARGS, adds whitespace-split native CLI arguments, e.g. '--model opus --effort medium'.
 # AGENT_RETENTION (default 30m), overridden by <NAME>_RETENTION, keeps completed panes open
 # before auto-close. Use integer s/m/h, including 0s for immediate closure. Daily jobs ignore it.
-# Example: agent-job launch review '/skill:pr-review repo:{repo} author:{env:AUTHORS} updated:>={yesterday}'
-# Exit 3 = nothing to do (noon records it as noop). macOS only (BSD date).
+# Example: agent-job launch review '/skill:pr-review repo:{repo} author:{env:AUTHORS} updated:>={today-7}'
+# Exit 3 = nothing to do (noon records it as noop).
 set -euo pipefail
 
 usage() {
@@ -40,7 +41,9 @@ usage() {
   exit 2
 }
 
-mode=${1:-} daily= pr_prompt=
+mode=${1:-}
+daily=''
+pr_prompt=''
 shift || usage
 while [[ $mode == launch && ${1:-} == --* ]]; do
   case $1 in
@@ -70,7 +73,8 @@ fi
 agent_name=$name${pr:+-$pr}
 slug=$(printf %s "${PWD##*/}" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9_-' '-' |
   cut -c"1-$((32 - ${#agent_name} - 8))" | sed -E 's/^[-_]+//; s/[-_]+$//')
-live=$agent_name-${slug:+$slug-}$(printf %s "$PWD" | shasum | cut -c1-6)
+pwd_hash=$(python3 -c 'import hashlib, sys; print(hashlib.sha1(sys.argv[1].encode()).hexdigest()[:6])' "$PWD")
+live=$agent_name-${slug:+$slug-}$pwd_hash
 
 # Exits as a noop, except that a one-off PR run must not silently do nothing.
 skip() {
@@ -92,6 +96,28 @@ agent_state() {
   fi
 }
 
+date_days_ago() {
+  python3 -c 'import datetime, sys; print((datetime.date.today() - datetime.timedelta(days=int(sys.argv[1]))).isoformat())' "$1"
+}
+
+is_today_utc() {
+  python3 -c '
+import datetime, sys
+dt = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00")).astimezone()
+sys.exit(0 if dt.date() == datetime.date.today() else 1)
+' "$1"
+}
+
+fingerprint_unchanged() {
+  python3 -c '
+import sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    prev = {line for line in handle.read().splitlines() if line}
+curr = [line for line in sys.argv[2].splitlines() if line]
+sys.exit(0 if curr and all(line in prev for line in curr) else 1)
+' "$1" "$2"
+}
+
 expand_tokens() {
   local s=$1 variable
   while [[ $s =~ \{env(\?)?:([A-Za-z_][A-Za-z0-9_]*)\} ]]; do
@@ -101,10 +127,10 @@ expand_tokens() {
   done
   s=${s//"{repo}"/$repo}
   s=${s//"{pr}"/$pr}
-  s=${s//"{today}"/$(date +%F)}
-  s=${s//"{yesterday}"/$(date -v-1d +%F)}
+  [[ $s != *"{today}"* ]] || s=${s//"{today}"/$(date_days_ago 0)}
+  [[ $s != *"{yesterday}"* ]] || s=${s//"{yesterday}"/$(date_days_ago 1)}
   while [[ $s =~ \{today-([0-9]+)\} ]]; do
-    s=${s//"${BASH_REMATCH[0]}"/$(date -v-"${BASH_REMATCH[1]}"d +%F)}
+    s=${s//"${BASH_REMATCH[0]}"/$(date_days_ago "${BASH_REMATCH[1]}")}
   done
   printf '%s' "$s"
 }
@@ -146,18 +172,23 @@ case $mode in
       *) skip "busy: $status" ;;
     esac
     # NOON_LAST_SUCCESS_AT is the UTC start of the last run whose agent exited normally.
-    if [[ -n $daily && -n ${NOON_LAST_SUCCESS_AT:-} ]]; then
-      last=$(date -j -u -f %Y-%m-%dT%H:%M:%S "${NOON_LAST_SUCCESS_AT%%[.Z]*}" +%s)
-      [[ $(date -r "$last" +%F) == $(date +%F) ]] && { echo "already ran today"; exit 3; }
+    if [[ -n $daily && -n ${NOON_LAST_SUCCESS_AT:-} ]] && is_today_utc "$NOON_LAST_SUCCESS_AT"; then
+      echo "already ran today"
+      exit 3
     fi
+    state="${XDG_STATE_HOME:-$HOME/.local/state}/agent-job/$live.gate"
     fingerprint=
     if [[ -n $gate ]]; then
       fingerprint=$(run_gate)
-      [[ -n $fingerprint ]] || { echo "nothing to do"; exit 3; }
+      if [[ -z $fingerprint ]]; then
+        [[ -n $daily || ! -f $state ]] || : >"$state"
+        echo "nothing to do"
+        exit 3
+      fi
     fi
     [[ -z $daily ]] || exec "${agent[@]}" --wait --prompt "$prompt" -- "${native[@]}"
-    state="${XDG_STATE_HOME:-$HOME/.local/state}/agent-job/$live.gate"
-    if [[ -n $fingerprint && -f $state && $(<"$state") == "$fingerprint" ]]; then
+    if [[ -n $fingerprint && -f $state ]] && fingerprint_unchanged "$state" "$fingerprint"; then
+      [[ $(<"$state") == "$fingerprint" ]] || printf '%s' "$fingerprint" >"$state"
       echo "unchanged since last pass"
       exit 3
     fi

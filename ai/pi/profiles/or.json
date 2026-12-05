@@ -70,8 +70,7 @@
     "maxTokens": 180,
     "timeoutMs": 60000
   },
-  "extensions": [
-    "$DOTFILES/ai/pi/extensions/dcg-guard.ts",
+  "extraExtensions": [
     "$DOTFILES/ai/pi/extensions/openrouter-web-search.ts"
   ],
   "webSearchConfig": {

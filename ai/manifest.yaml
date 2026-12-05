@@ -79,7 +79,7 @@ profiles:
       verifier: [codex-luna, high]
       pr-watcher: [codex-luna, low]
       thermo-nuclear-code-quality-review: [codex-astra, max]
-    modelScope: [openai-codex/gpt-6-*]
+    modelScope: [openai-codex/gpt-6*]
     settings:
       webSearchConfig:
         searchRouting:
@@ -122,5 +122,5 @@ profiles:
       thermo-nuclear-code-quality-review: [or-fable-auto, xhigh]
     modelScope: [openrouter/*]
     settings:
-      extensions: [$DOTFILES/ai/pi/extensions/dcg-guard.ts, $DOTFILES/ai/pi/extensions/openrouter-web-search.ts]
+      extraExtensions: [$DOTFILES/ai/pi/extensions/openrouter-web-search.ts]
       webSearchConfig: { tools: { webSearch: { enabled: false } } }
