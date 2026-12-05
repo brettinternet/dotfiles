@@ -29,8 +29,39 @@ jobs:
 
       - name: ShellCheck
         run: |
-          find . -type f \
-            \( -name '*.sh' -o -name '*.bash' -o -name '*.ksh' \
-            -o -name '*.bashrc' -o -name '*.bash_profile' \
-            -o -name '*.bash_login' -o -name '*.bash_logout' \) \
-            -not -path "./dotbot/*" | xargs shellcheck
+          {
+            find . -type f \
+              \( -name '*.sh' -o -name '*.bash' -o -name '*.ksh' \
+              -o -name '*.bashrc' -o -name '*.bash_profile' \
+              -o -name '*.bash_login' -o -name '*.bash_logout' \) \
+              -not -path "./dotbot/*"
+            for f in ai/.bin/*; do
+              [ -f "$f" ] || continue
+              IFS= read -r first_line < "$f" || true
+              case "$first_line" in
+                '#!/bin/sh'|'#!/usr/bin/env sh'|'#!/bin/bash'|'#!/usr/bin/env bash')
+                  printf '%s\n' "$f"
+                  ;;
+              esac
+            done
+          } | xargs shellcheck
+
+  ai:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Check generated AI config
+        run: python3 ai/generate-config.py --check
+
+      - name: Run Pi guard tests
+        run: bun test ai/tests
+
+      - name: Run base unit tests
+        run: python3 -m unittest discover -s base/tests

@@ -23,6 +23,7 @@ class AiInstallTests(unittest.TestCase):
             "DOTFILES_AI_TOOLS": "all",
             "HOME": str(self.home),
         }
+        self.environment.pop("CODEX_HOME", None)
 
     def run_command(
         self, *arguments: str, expected_code: int = 0
@@ -168,13 +169,29 @@ class AiInstallTests(unittest.TestCase):
             profile_route("codex", "openai-codex", "executor"),
             [codex_executor["model"], codex_executor["model_reasoning_effort"]],
         )
+        self.assertNotIn("sandbox_mode", codex_executor)
+        for role in (
+            "explore",
+            "oracle",
+            "pr-watcher",
+            "reviewer",
+            "thermo-nuclear-code-quality-review",
+            "verifier",
+        ):
+            codex_agent = tomllib.loads((self.home / f".codex/agents/{role}.toml").read_text())
+            self.assertEqual("read-only", codex_agent["sandbox_mode"], role)
         claude_explore = self.home / ".claude/agents/Explore.md"
         self.assertTrue(claude_explore.is_file())
         metadata = self.load_yaml(claude_explore.read_text().split("---\n", 2)[1])
         self.assertEqual("Explore", metadata["name"])
+        self.assertEqual("Write, Edit, NotebookEdit", metadata["disallowedTools"])
         self.assertEqual(
             profile_route("claude", "anthropic", "explore"), [metadata["model"], metadata["effort"]]
         )
+        claude_executor = self.load_yaml(
+            (self.home / ".claude/agents/executor.md").read_text().split("---\n", 2)[1]
+        )
+        self.assertNotIn("disallowedTools", claude_executor)
         self.assertEqual(before, self.repository_status())
 
     def test_agent_definitions_preserve_unmanaged_output_paths(self) -> None:
@@ -260,12 +277,22 @@ class AiInstallTests(unittest.TestCase):
     def test_claude_preferences_merge_into_mutable_user_settings(self) -> None:
         settings = self.home / ".claude/settings.json"
         settings.parent.mkdir(parents=True)
+        existing_prompt_hook = {
+            "hooks": [{"type": "command", "command": "herdr-hook user-prompt"}]
+        }
         settings.write_text(
             json.dumps(
                 {
-                    "permissions": {"defaultMode": "plan", "allow": ["Read"]},
+                    "permissions": {
+                        "defaultMode": "plan",
+                        "allow": ["Read"],
+                        "deny": ["Bash(curl *)"],
+                    },
                     "effortLevel": "low",
-                    "hooks": {"PreToolUse": [{"matcher": "preserve"}]},
+                    "hooks": {
+                        "PreToolUse": [{"matcher": "preserve"}],
+                        "UserPromptSubmit": [existing_prompt_hook],
+                    },
                 }
             )
         )
@@ -282,12 +309,16 @@ class AiInstallTests(unittest.TestCase):
         merged = json.loads(settings.read_text())
         preferred = json.loads((ROOT / "ai/claude/settings.json").read_text())
         self.assertEqual("auto", merged["permissions"]["defaultMode"])
-        self.assertEqual(preferred["permissions"]["deny"], merged["permissions"]["deny"])
+        self.assertEqual(
+            ["Bash(curl *)", *preferred["permissions"]["deny"]],
+            merged["permissions"]["deny"],
+        )
         self.assertEqual(["Read"], merged["permissions"]["allow"])
         self.assertEqual(preferred["effortLevel"], merged["effortLevel"])
+        self.assertEqual([{"matcher": "preserve"}], merged["hooks"]["PreToolUse"])
         self.assertEqual(
-            {"PreToolUse": [{"matcher": "preserve"}], **preferred["hooks"]},
-            merged["hooks"],
+            [existing_prompt_hook, *preferred["hooks"]["UserPromptSubmit"]],
+            merged["hooks"]["UserPromptSubmit"],
         )
 
     def test_retired_dcg_hooks_are_removed_and_user_hooks_preserved(self) -> None:
@@ -908,6 +939,66 @@ esac
         self.assertEqual(1, len(entry["patch_ids"]))
         self.assertTrue(entry["pr_patch_id"])
         self.assertNotEqual(entry["patch_ids"][0], entry["pr_patch_id"])
+
+    def test_install_mcp_syncs_managed_servers_across_enabled_tools(self) -> None:
+        fake_bin = self.home / "fake-mcp-bin"
+        fake_bin.mkdir()
+        log = self.home / "mcp-cli.log"
+        for tool in ("claude", "codex"):
+            script = fake_bin / tool
+            script.write_text(
+                f"#!/bin/sh\nprintf '%s %s\\n' '{tool}' \"$*\" >> \"$HOME/mcp-cli.log\"\n"
+            )
+            script.chmod(0o755)
+        self.environment["PATH"] = f"{fake_bin}:{self.environment['PATH']}"
+
+        pi_mcp = self.home / ".pi/agent/mcp.json"
+        pi_mcp.parent.mkdir(parents=True)
+        personal = {"url": "https://personal.example/mcp"}
+        pi_mcp.write_text(json.dumps({"mcpServers": {"personal": personal}}) + "\n")
+
+        self.run_command("ai/.bin/install-mcp")
+
+        merged_pi = json.loads(pi_mcp.read_text())
+        managed = json.loads((ROOT / "ai/mcp.json").read_text())["mcpServers"]
+        self.assertEqual(personal, merged_pi["mcpServers"]["personal"])
+        self.assertEqual(managed["chrome-devtools"], merged_pi["mcpServers"]["chrome-devtools"])
+
+        calls = log.read_text().splitlines()
+        self.assertIn(
+            "claude mcp add --scope user chrome-devtools -- bunx -y chrome-devtools-mcp@latest --browserUrl=http://127.0.0.1:9222",
+            calls,
+        )
+        self.assertIn(
+            "codex mcp add chrome-devtools -- bunx -y chrome-devtools-mcp@latest --browserUrl=http://127.0.0.1:9222",
+            calls,
+        )
+
+        # Disabled tools must not be touched.
+        log.write_text("")
+        self.environment["DOTFILES_AI_TOOLS"] = "pi"
+        self.run_command("ai/.bin/install-mcp")
+        self.assertEqual("", log.read_text())
+
+        # Symlinked Pi MCP target must be refused.
+        external = self.home / "external-mcp.json"
+        external.write_text("{}\n")
+        pi_mcp.unlink()
+        pi_mcp.symlink_to(external)
+        refused = self.run_command("ai/.bin/install-mcp", expected_code=1)
+        self.assertIn("Refusing to modify linked Pi MCP config", refused.stderr)
+
+    def test_pi_profile_extra_extensions_merge_without_dropping_common_extensions(self) -> None:
+        self.run_command("ai/.bin/pi-profile", "use", "or")
+        settings = json.loads((self.home / ".pi/agent/settings.json").read_text())
+        self.assertEqual(
+            [
+                str(ROOT / "ai/pi/extensions/dcg-guard.ts"),
+                str(ROOT / "ai/pi/extensions/openrouter-web-search.ts"),
+            ],
+            settings["extensions"],
+        )
+        self.assertNotIn("extraExtensions", settings)
 
 
 if __name__ == "__main__":

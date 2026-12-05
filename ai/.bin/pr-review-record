@@ -28,17 +28,20 @@ APPROVE | COMMENT | WAIT)
   [ $# -le 4 ] || usage
   patch_ids=$("$patch_ids_bin" "$repo" "$pr" | cut -f1 | jq -R . | jq -sc .)
   pr_patch_id=$("$patch_ids_bin" --diff "$repo" "$pr")
+  # shellcheck disable=SC2016
   filter='.[$repo][$pr] = ((.[$repo][$pr] // {}) + {patch_ids: $ids, pr_patch_id: $pr_id, action: $action, at: $now}
     | if $detail == "" then del(.status) else .status = $detail end)'
   ;;
 skip)
   [ $# -eq 4 ] && [ -n "$detail" ] || usage
   patch_ids=null
+  # shellcheck disable=SC2016
   filter='.[$repo][$pr] = ((.[$repo][$pr] // {}) + {skipped: {at: $now, reason: $detail}})'
   ;;
 resume)
   [ $# -eq 3 ] || usage
   patch_ids=null
+  # shellcheck disable=SC2016
   filter='if .[$repo][$pr] then del(.[$repo][$pr].skipped) else . end'
   ;;
 *) usage ;;

@@ -57,6 +57,23 @@ def main(argv: list[str]) -> int:
     merged = expand_dotfiles(
         deep_merge(load_json(common_path), load_json(profile_path)), dotfiles
     )
+    extra_extensions = merged.pop("extraExtensions", [])
+    if not isinstance(extra_extensions, list) or any(
+        not isinstance(item, str) or not item for item in extra_extensions
+    ):
+        raise SystemExit(
+            f"merge-profile: extraExtensions in {profile_path} must be a list of strings"
+        )
+    if extra_extensions:
+        base_extensions = merged.get("extensions", [])
+        if not isinstance(base_extensions, list):
+            raise SystemExit(
+                f"merge-profile: extensions in {common_path} must be a list"
+            )
+        merged["extensions"] = [
+            *base_extensions,
+            *(item for item in extra_extensions if item not in base_extensions),
+        ]
     web_search_config = merged.pop("webSearchConfig", {})
     title_config = merged.pop("titleConfig", {})
     progress_config = merged.pop("progressConfig", {})

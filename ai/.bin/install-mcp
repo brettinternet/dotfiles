@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Sync user-scope MCP servers from ai/mcp.json to enabled AI tools."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+
+def load_servers(path: Path) -> dict[str, dict[str, Any]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("mcpServers"), dict):
+        raise SystemExit(f"MCP config must contain an mcpServers object: {path}")
+    servers: dict[str, dict[str, Any]] = {}
+    for name, config in data["mcpServers"].items():
+        if not isinstance(name, str) or not name or not isinstance(config, dict):
+            raise SystemExit(f"Invalid MCP server entry {name!r} in {path}")
+        has_command = isinstance(config.get("command"), str) and bool(config["command"])
+        has_url = isinstance(config.get("url"), str) and bool(config["url"])
+        if has_command == has_url:
+            raise SystemExit(
+                f"MCP server {name!r} must define exactly one of 'command' or 'url': {path}"
+            )
+        if has_command:
+            args = config.get("args", [])
+            if not isinstance(args, list) or any(not isinstance(a, str) for a in args):
+                raise SystemExit(f"MCP server {name!r} args must be strings: {path}")
+            env = config.get("env", {})
+            if not isinstance(env, dict) or any(
+                not isinstance(k, str) or not isinstance(v, str) for k, v in env.items()
+            ):
+                raise SystemExit(f"MCP server {name!r} env must map strings: {path}")
+        servers[name] = config
+    return servers
+
+
+def tool_enabled(dotfiles: Path, tool: str) -> bool:
+    result = subprocess.run(
+        [str(dotfiles / "ai/.bin/ai-tool-enabled"), tool],
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def write_json_atomic(path: Path, data: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=path.parent, delete=False
+    ) as handle:
+        json.dump(data, handle, indent=2)
+        handle.write("\n")
+        temporary = Path(handle.name)
+    if path.exists():
+        os.chmod(temporary, path.stat().st_mode)
+    temporary.replace(path)
+
+
+def sync_pi(servers: Mapping[str, dict[str, Any]], target: Path) -> None:
+    if target.is_symlink():
+        raise SystemExit(f"Refusing to modify linked Pi MCP config: {target}")
+    if target.exists() and not target.is_file():
+        raise SystemExit(f"Pi MCP config target is not a regular file: {target}")
+    current: dict[str, Any] = {}
+    if target.exists():
+        loaded = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            raise SystemExit(f"Pi MCP config must contain a JSON object: {target}")
+        current = loaded
+    existing_servers = current.get("mcpServers")
+    if existing_servers is None:
+        merged_servers: dict[str, Any] = {}
+    elif isinstance(existing_servers, dict):
+        merged_servers = dict(existing_servers)
+    else:
+        raise SystemExit(f"Pi MCP config mcpServers must be a JSON object: {target}")
+    for name, config in servers.items():
+        merged_servers[name] = config
+    current["mcpServers"] = merged_servers
+    write_json_atomic(target, current)
+
+
+def sync_claude(servers: Mapping[str, dict[str, Any]]) -> None:
+    claude = shutil.which("claude")
+    if not claude:
+        return
+    for name, config in servers.items():
+        subprocess.run(
+            [claude, "mcp", "remove", name, "--scope", "user"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if "url" in config:
+            command = [
+                claude,
+                "mcp",
+                "add",
+                "--scope",
+                "user",
+                "--transport",
+                "http",
+                name,
+                config["url"],
+            ]
+        else:
+            env_flags = [
+                flag
+                for key, value in config.get("env", {}).items()
+                for flag in ("-e", f"{key}={value}")
+            ]
+            command = [
+                claude,
+                "mcp",
+                "add",
+                "--scope",
+                "user",
+                *env_flags,
+                name,
+                "--",
+                config["command"],
+                *config.get("args", []),
+            ]
+        subprocess.run(command, stdout=subprocess.DEVNULL, check=True)
+
+
+def sync_codex(servers: Mapping[str, dict[str, Any]]) -> None:
+    codex = shutil.which("codex")
+    if not codex:
+        return
+    for name, config in servers.items():
+        subprocess.run(
+            [codex, "mcp", "remove", name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if "url" in config:
+            command = [codex, "mcp", "add", name, "--url", config["url"]]
+        else:
+            env_flags = [
+                flag
+                for key, value in config.get("env", {}).items()
+                for flag in ("--env", f"{key}={value}")
+            ]
+            command = [
+                codex,
+                "mcp",
+                "add",
+                *env_flags,
+                name,
+                "--",
+                config["command"],
+                *config.get("args", []),
+            ]
+        subprocess.run(command, stdout=subprocess.DEVNULL, check=True)
+
+
+def main(argv: list[str]) -> int:
+    dotfiles_default = Path(
+        os.environ.get("DOTFILES", Path(__file__).resolve().parents[2])
+    ).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--source",
+        type=Path,
+        default=dotfiles_default / "ai/mcp.json",
+        help="managed MCP manifest (default: ai/mcp.json)",
+    )
+    parser.add_argument(
+        "--pi-config",
+        type=Path,
+        default=Path.home() / ".pi/agent/mcp.json",
+        help="Pi user MCP config target (default: ~/.pi/agent/mcp.json)",
+    )
+    parser.add_argument(
+        "--dotfiles",
+        type=Path,
+        default=dotfiles_default,
+        help="dotfiles repository root",
+    )
+    args = parser.parse_args(argv)
+    dotfiles = args.dotfiles.resolve()
+
+    subprocess.run(
+        [str(dotfiles / "ai/.bin/ai-tool-enabled"), "--validate"], check=True
+    )
+    servers = load_servers(args.source)
+    if tool_enabled(dotfiles, "pi"):
+        sync_pi(servers, args.pi_config)
+    if tool_enabled(dotfiles, "claude"):
+        sync_claude(servers)
+    if tool_enabled(dotfiles, "codex"):
+        sync_codex(servers)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

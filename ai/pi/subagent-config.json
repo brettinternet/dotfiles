@@ -1,4 +1,5 @@
 {
   "fleetView": true,
-  "fleetViewPlacement": "aboveEditor"
+  "fleetViewPlacement": "aboveEditor",
+  "worktreeProvider": "worktrunk"
 }

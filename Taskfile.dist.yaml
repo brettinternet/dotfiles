@@ -65,6 +65,7 @@ tasks:
     desc: Run checks on tracked files
     cmds:
       - python3 -m unittest discover -s darwin/tests
+      - bun test ai/tests
       - git diff --check
       - python3 ai/generate-config.py --check
       - python3 themes/kaile.py --check
@@ -76,6 +77,7 @@ tasks:
     desc: Run checks on staged files
     cmds:
       - python3 -m unittest discover -s darwin/tests
+      - bun test ai/tests
       - git diff --cached --check
       - python3 ai/generate-config.py --check
       - python3 themes/kaile.py --check
@@ -107,6 +109,19 @@ tasks:
                 ;;
               *.sh|*.bash|*.ksh|*.bashrc|*.bash_profile|*.bash_login|*.bash_logout)
                 shell_files+=("$file")
+                ;;
+              ai/.bin/*)
+                if [[ -f "$file" ]]; then
+                  IFS= read -r first_line < "$file" || true
+                  case "$first_line" in
+                    "#!/bin/sh"|"#!/usr/bin/env sh")
+                      posix_shell_files+=("$file")
+                      ;;
+                    "#!/bin/bash"|"#!/usr/bin/env bash")
+                      shell_files+=("$file")
+                      ;;
+                  esac
+                fi
                 ;;
               *.zsh|*/.zprofile|.zprofile|*/.zshrc|.zshrc|*/.zshrc.*|.zshrc.*)
                 zsh_files+=("$file")
@@ -149,6 +164,9 @@ tasks:
     cmds:
       - git submodule update --init --recursive dotbot
       - task: test-dotbot
+      - python3 -m unittest discover -s base/tests
+      - python3 -m unittest discover -s darwin/tests
+      - bun test ai/tests
       - PYTHONPATH="$(pwd -P)/dotbot/lib/pyyaml/lib" python3 -m unittest discover -s ai/tests
 
   test-dotbot:

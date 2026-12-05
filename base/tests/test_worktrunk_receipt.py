@@ -121,9 +121,29 @@ class WorktrunkReceiptTests(unittest.TestCase):
         self.assertEqual(json.loads(self.receipt_path().read_text()), receipt)
 
     def test_does_not_mark_human_worktrees(self) -> None:
-        self.env.pop("PI_SESSION_ID")
+        for key in ("PI_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_SESSION_ID", "CLAUDECODE"):
+            self.env.pop(key, None)
         self.assertEqual(self.record().returncode, 0)
         self.assertFalse(self.receipt_path().exists())
+
+    def test_records_codex_and_claude_worktree_receipts(self) -> None:
+        for harness, extra_env, expected_session in (
+            ("codex", {"CODEX_THREAD_ID": "thread-42", "AGENT_NAME": "carol"}, "thread-42"),
+            ("claude", {"CLAUDECODE": "1", "AGENT_NAME": "bob"}, None),
+        ):
+            with self.subTest(harness=harness):
+                for key in ("PI_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_SESSION_ID", "CLAUDECODE", "AGENT_NAME"):
+                    self.env.pop(key, None)
+                self.env.update(extra_env)
+                receipt_path = self.receipt_path()
+                if receipt_path.exists():
+                    receipt_path.unlink()
+                result = self.record()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                receipt = json.loads(receipt_path.read_text())
+                self.assertEqual(receipt["harness"], harness)
+                self.assertEqual(receipt["session_id"], expected_session)
+                self.assertEqual(receipt["agent_name"], extra_env["AGENT_NAME"])
 
     def test_rejects_primary_checkout_and_mismatched_hook_context(self) -> None:
         for context in (

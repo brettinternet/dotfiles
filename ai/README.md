@@ -1,6 +1,6 @@
 # AI agent setup
 
-Shared config for Claude Code, Pi, Codex, and Amp. Off by default; select per machine in `~/.envrc`:
+Shared config for Claude Code, Pi, and Codex. Off by default; select per machine in `~/.envrc`:
 
 ```sh
 export DOTFILES_AI_TOOLS=all   # or pi,claude,codex | none
@@ -16,6 +16,7 @@ Selecting Pi installs the `dcg` destructive-command guard. Claude relies on `aut
 | --- | --- |
 | [`AGENTS.md`](AGENTS.md) | shared instructions and delegation policy |
 | `manifest.yaml` | models, launchers, per-profile model assignments |
+| `mcp.json` | shared user-scope MCP servers synced to Pi, Claude, and Codex |
 | `agents/<role>.md` | subagent prompts → `~/.{pi/agent,claude,codex}/agents/` |
 | `.agents/skills/`, `.agents/commands/` | skills (commands render as skills) |
 | `pi/`, `claude/` | harness config |
@@ -56,9 +57,9 @@ make update-pi                # update packages + model catalogs, then restart P
 pi mcp list                   # then /reload
 ```
 
-MCP servers: `~/.pi/agent/mcp.json` (personal, unmanaged) or `.pi/mcp.json` (project, git-ignored). Shared `.mcp.json` is not read; copy entries from `project/.mcp.json`.
+User-scope MCP servers live in [`mcp.json`](mcp.json) and are synced by `make ai` (`install-mcp`) to Pi (`~/.pi/agent/mcp.json`, preserving personal entries), Claude (`claude mcp add --scope user`), and Codex (`codex mcp add`). This attaches `chrome-devtools` to `http://127.0.0.1:9222` across all three harnesses — start the browser through Chromium Default with remote debugging ([darwin/README.md](../darwin/README.md#remote-debugging-of-the-everyday-browser)).
 
-Claude gets `chrome-devtools` at user scope from `make ai`, attached to `http://127.0.0.1:9222`. Start the browser through Chromium Default with remote debugging ([darwin/README.md](../darwin/README.md#remote-debugging-of-the-everyday-browser)).
+For project-scoped MCP servers, copy entries from `project/.mcp.json` into `.mcp.json` or `.pi/mcp.json`.
 
 ## Command approvals (Pi)
 
@@ -89,6 +90,7 @@ Blocked commands prompt **Deny / Allow once / Allow for this session**. Session 
 
 ```sh
 agent alice                           # Pi in this terminal
+agent alice --preset fast             # Pi with a manifest launcher preset
 agent bob -k claude                   # or -k codex
 agent alice -- --session-id alice     # native args after --
 agent alice -s down                   # Herdr split
@@ -113,21 +115,21 @@ agent-job launch --pr '/skill:pr-review {pr}' review '/skill:pr-review repo:{rep
 agent-job close review
 ```
 
-The gate prints a work fingerprint; empty or unchanged output skips the run. Focused panes are never closed.
+The gate prints a work fingerprint (one line per item lets merged or aged-out items drop without re-triggering); empty or unchanged output skips the run. Focused panes are never closed.
 With `--pr`, `noon run review --data '{"pr":123}'` runs the `--pr` prompt once as agent `review-123`,
 ignoring the gate and its fingerprint, and fails rather than skipping when that agent is busy or focused.
 One-pass jobs retain completed panes for `AGENT_RETENTION` (default `30m`), overridden by
-`BABYSIT_RETENTION` or `REVIEW_RETENTION`. Configure these in each repo's `.git/noon.d/pr-agents.env`;
+`BABYSIT_RETENTION` or `REVIEW_RETENTION` (`pr-agents.env` defaults `REVIEW_RETENTION` to `5m`). Configure these in each repo's `.git/noon.d/pr-agents.env`;
 `ai/noon/pr-agents.env` is the template. Durations accept integer `s`, `m`, or `h`; `0s` closes immediately.
 Manual closure after observed completion succeeds. New work resets retention, and identity changes or
 unknown states cancel auto-close. A blocked agent prints a `"blocked": true` result once per episode and
 keeps waiting; `agent-job` forwards it to `noon-notify`, and the job succeeds once the answered turn finishes. At expiry, a focused pane is left open for manual closure.
 Continuing a completed pass from its focused pane ends the job successfully and leaves the pane to you.
 The Noon job stays running through retention; `AGENT_JOB_TIMEOUT` (default `3h`) must cover work plus
-retention. Daily jobs still wait for process exit and ignore retention.
+retention, and `serve.max_concurrent_runs` in `~/.config/noon/config.yaml` bounds total concurrent jobs across repos. Daily jobs still wait for process exit and ignore retention.
 
 Set `REVIEW_INSTRUCTIONS` in a repo's `.git/noon.d/pr-agents.env` to pass project-specific review
-guidance to the Noon PR review job.
+guidance to the Noon PR review job (for longer rubrics, point it at a file such as `.git/noon.d/review-instructions.md`).
 
 ## Herdr
 

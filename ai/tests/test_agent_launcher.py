@@ -759,5 +759,27 @@ class AgentLauncherTests(unittest.TestCase):
         self.assertEqual([], self.commands())
 
 
+    def test_preset_expands_pi_launcher_and_rejects_other_kinds(self) -> None:
+        fast = json.loads((ROOT / "ai/pi/launchers.json").read_text())["fast"]
+        result = self.run_agent("alice", "--preset", "fast", "--dry-run", "--", "--no-session")
+        plan = json.loads(result.stdout)
+        self.assertEqual(
+            [
+                "pi",
+                "--name",
+                "alice",
+                "--model",
+                fast["model"],
+                "--thinking",
+                fast["thinking"],
+                "--no-session",
+            ],
+            plan["argv"],
+        )
+        self.run_agent("bob", "-k", "claude", "--preset", "fast", "--dry-run", code=2)
+        unknown = self.run_agent("alice", "--preset", "nonexistent", "--dry-run", code=1)
+        self.assertIn("unknown Pi preset", unknown.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

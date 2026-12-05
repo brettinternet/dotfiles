@@ -114,6 +114,15 @@ class Manifest:
                 raise SystemExit(f"{self.path}: {profile_name}.agents must cover all ai/agents prompts")
             for role_name, route in agents.items():
                 self.validate_route(route, f"profiles.{profile_name}.agents.{role_name}")
+            self.validate_model_scope(profile_name, profile)
+            extra_extensions = profile.get("settings", {}).get("extraExtensions")
+            if extra_extensions is not None and (
+                not isinstance(extra_extensions, list)
+                or any(not isinstance(item, str) or not item for item in extra_extensions)
+            ):
+                raise SystemExit(
+                    f"{self.path}: profiles.{profile_name}.settings.extraExtensions must be non-empty strings"
+                )
             for model in profile.get("enabled", []):
                 self.model_id(model)
         for name, source_text in self.agent_prompts.items():
@@ -147,6 +156,33 @@ class Manifest:
         if not isinstance(route[1], str):
             raise SystemExit(f"{self.path}: {location} requires a thinking level")
         self.validate_effort(route[1], location)
+
+    def validate_model_scope(self, profile_name: str, profile: Mapping[str, Any]) -> None:
+        scope = profile.get("modelScope")
+        if (
+            not isinstance(scope, list)
+            or not scope
+            or any(not isinstance(pattern, str) or not pattern for pattern in scope)
+        ):
+            raise SystemExit(
+                f"{self.path}: profiles.{profile_name}.modelScope must be non-empty strings"
+            )
+        matchers = [
+            re.compile("^" + re.escape(pattern).replace(r"\*", ".*") + "$", re.IGNORECASE)
+            for pattern in scope
+        ]
+        subagent_routes: list[tuple[str, Any]] = [
+            ("defaultSubagent", profile["defaultSubagent"]),
+            ("researcher", profile["researcher"]),
+            *((f"agents.{role}", route) for role, route in profile["agents"].items()),
+        ]
+        for route_name, (alias, _) in subagent_routes:
+            model = self.model_id(alias)
+            if not any(matcher.match(model) for matcher in matchers):
+                raise SystemExit(
+                    f"{self.path}: profiles.{profile_name}.{route_name} model {model!r} "
+                    f"is outside modelScope {scope!r}"
+                )
 
     def validate_effort(self, effort: Any, location: str) -> None:
         if effort is not None and effort not in EFFORTS:
