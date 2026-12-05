@@ -67,7 +67,6 @@ const EXEMPTED_GIT_RULES = new Set([
   "core.git:reset-hard",
 ]);
 const WORKTREE_LIFECYCLE_COMMAND = /\b(?:wt\s+remove|git\s+worktree\s+remove|worklease\s+release)\b/;
-const PROTECTED_WORKSPACE_LABEL = /(?:^|[-_\s])(?:keep|user-owned)(?:$|[-_\s])/i;
 const HEREDOC = /<<-?\s*(?:'[^'\n]+'|"[^"\n]+"|[A-Za-z_][A-Za-z0-9_]*)/;
 const BRANCH_OWNERSHIP_GUIDANCE =
   "Ownership could not be verified. For a Worktrunk-managed checkout, verify it with the session creation receipt and `wt list --format=json`, then run `wt remove <branch> --foreground --format=json` from a surviving checkout.";
@@ -722,51 +721,6 @@ async function refreshGitOwnership(ownership: GitOwnership, cwd: string, session
     } catch {
       // Missing or malformed Worktrunk evidence cannot grant sibling ownership.
     }
-  }
-
-  const herdrBin = process.env.HERDR_BIN_PATH ?? "herdr";
-  const workspaceJson = await commandOutput(herdrBin, ["workspace", "list"]);
-  if (!workspaceJson) return;
-
-  try {
-    const parsed = JSON.parse(workspaceJson) as {
-      result?: {
-        workspaces?: Array<{
-          label?: string;
-          worktree?: { checkout_path?: string; is_linked_worktree?: boolean; repo_key?: string; repo_root?: string };
-        }>;
-      };
-    };
-    const protectedRepos = new Set<string>();
-    for (const workspace of parsed.result?.workspaces ?? []) {
-      const worktree = workspace.worktree;
-      if (!worktree?.checkout_path || !worktree.repo_key || !worktree.repo_root) continue;
-
-      const repoKey = canonicalPath(worktree.repo_key);
-      const repoRoot = canonicalPath(worktree.repo_root);
-      const checkoutPath = canonicalPath(worktree.checkout_path);
-      ownership.repoRoots.set(repoRoot, repoKey);
-      ownership.repoRoots.set(checkoutPath, repoKey);
-      if (!protectedRepos.has(repoKey)) {
-        protectedRepos.add(repoKey);
-        await protectRepositoryBranches(ownership, repoRoot, repoKey);
-      }
-
-      if (!worktree.is_linked_worktree) continue;
-      const branch = await commandOutput("git", ["-C", checkoutPath, "symbolic-ref", "--quiet", "--short", "HEAD"]);
-      if (PROTECTED_WORKSPACE_LABEL.test(workspace.label ?? "")) {
-        if (branch) ownership.protectedBranches.add(branchKey(repoKey, branch));
-        ownership.managedRoots.delete(checkoutPath);
-        continue;
-      }
-      const checkout = await gitCheckout(checkoutPath);
-      if (!checkout || checkout.repoKey !== repoKey ||
-        !await verifyCheckoutOwnership(checkout, sessionId, sessionCheckout?.root)) continue;
-      ownership.managedRoots.set(checkoutPath, repoKey);
-      if (branch) ownership.managedBranches.add(branchKey(repoKey, branch));
-    }
-  } catch {
-    // Unknown or unavailable Herdr state leaves ownership unproven.
   }
 }
 

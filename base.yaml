@@ -9,6 +9,7 @@
 - clean:
     - "~"
     - "~/.config"
+    - "~/.config/worktrunk"
     - "~/.functions"
     - "~/.bin"
 
@@ -83,8 +84,6 @@
     ~/.config/worktrunk/config.toml:
       path: base/.config/worktrunk/config.toml
       backup: true
-    ~/.config/worktrunk/close-herdr-workspace.py:
-      path: base/.config/worktrunk/close-herdr-workspace.py
     ~/.config/worktrunk/record-agent-worktree.py:
       path: base/.config/worktrunk/record-agent-worktree.py
     ~/.config/nvim:
@@ -185,8 +184,7 @@
           pane-title \
           previous-pane-focus \
           seamless-navigation \
-          window-title \
-          worktrunk
+          window-title
         do
           legacy_plugin_id="brett.$plugin"
           plugin_id="brettinternet.$plugin"

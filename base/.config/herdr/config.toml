@@ -27,27 +27,13 @@ previous_agent = ["prefix+alt+p", "prefix+alt+["]
 next_agent = ["prefix+alt+n", "prefix+alt+]"]
 focus_agent = "prefix+alt+1..9"
 new_workspace = "prefix+shift+c"
-# Worktrunk owns creation so project hooks run and checkouts stay under .worktrees.
+# Disabled; agents manage worktrees directly via Worktrunk.
 new_worktree = []
 switch_workspace = "prefix+shift+1..9"
-previous_workspace = "prefix+shift+["
-next_workspace = "prefix+shift+]"
+previous_workspace = ["prefix+shift+p", "prefix+shift+["]
+next_workspace = ["prefix+shift+n", "prefix+shift+]"]
 detach = ["prefix+d", "prefix+ctrl+d"]
 zoom = ["prefix+z", "ctrl+alt+z"]
-open_worktree = "prefix+shift+t"
-
-# Cycle only non-worktree workspaces; brackets above still include worktrees.
-[[keys.command]]
-key = "prefix+shift+n"
-type = "shell"
-command = "herdr-cycle-workspace next"
-description = "next non-worktree workspace"
-
-[[keys.command]]
-key = "prefix+shift+p"
-type = "shell"
-command = "herdr-cycle-workspace previous"
-description = "previous non-worktree workspace"
 
 [[keys.command]]
 key = "prefix+shift+,"
@@ -62,26 +48,6 @@ command = "exec \"${SHELL:-sh}\""
 description = "open terminal"
 width = 80
 height = 30
-
-[[keys.command]]
-key = "prefix+shift+g"
-type = "plugin_action"
-command = "brettinternet.worktrunk.create"
-description = "create worktree with Worktrunk"
-
-[[keys.command]]
-key = "prefix+y"
-type = "plugin_action"
-command = "brettinternet.worktrunk.open"
-description = "open Worktrunk worktree picker"
-
-[[keys.command]]
-key = "prefix+shift+y"
-type = "popup"
-command = "\"$HOME/.bin/herdr-remove-worktree\""
-description = "remove selected Worktrunk checkout (not just its workspace)"
-width = 100
-height = 12
 
 [[keys.command]]
 key = "prefix+g"
@@ -295,10 +261,6 @@ key = "prefix+shift+r"
 type = "shell"
 command = "herdr server reload-config >/dev/null && herdr notification show 'Herdr config reloaded'"
 description = "reload Herdr config"
-
-[worktrees]
-# Worktrees opened through Herdr are grouped beneath their source workspace.
-directory = "~/.herdr/worktrees"
 
 [ui]
 confirm_close = false
