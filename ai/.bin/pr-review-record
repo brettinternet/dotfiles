@@ -18,12 +18,17 @@ action=$3
 detail=${4:-}
 state=${PR_REVIEW_STATE:-$HOME/.local/state/pr-review.json}
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+script_dir=$(cd "$(dirname "$0")" && pwd)
+patch_ids_bin="$script_dir/pr-patch-ids"
+[ -x "$patch_ids_bin" ] || patch_ids_bin="pr-patch-ids"
+pr_patch_id=""
 
 case $action in
 APPROVE | COMMENT | WAIT)
   [ $# -le 4 ] || usage
-  patch_ids=$(pr-patch-ids "$repo" "$pr" | cut -f1 | jq -R . | jq -sc .)
-  filter='.[$repo][$pr] = ((.[$repo][$pr] // {}) + {patch_ids: $ids, action: $action, at: $now}
+  patch_ids=$("$patch_ids_bin" "$repo" "$pr" | cut -f1 | jq -R . | jq -sc .)
+  pr_patch_id=$("$patch_ids_bin" --diff "$repo" "$pr")
+  filter='.[$repo][$pr] = ((.[$repo][$pr] // {}) + {patch_ids: $ids, pr_patch_id: $pr_id, action: $action, at: $now}
     | if $detail == "" then del(.status) else .status = $detail end)'
   ;;
 skip)
@@ -44,6 +49,6 @@ mkdir -p "$(dirname "$state")"
 tmp=$(mktemp "$state.XXXXXX")
 trap 'trash "$tmp" 2>/dev/null || true' EXIT
 jq --arg repo "$repo" --arg pr "$pr" --arg action "$action" --arg detail "$detail" \
-  --arg now "$now" --argjson ids "$patch_ids" "$filter" "$state" >"$tmp"
+  --arg now "$now" --arg pr_id "$pr_patch_id" --argjson ids "$patch_ids" "$filter" "$state" >"$tmp"
 mv "$tmp" "$state"
 trap - EXIT

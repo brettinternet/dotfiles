@@ -22,7 +22,7 @@ With `coordination` in `backlog.yaml` or `backlog.local.yaml`, `bl` owns Worklea
 - Select and claim new work with `bl next --claim --start --session S --json`; claim an explicitly assigned item with `bl claim ID --session S`. Plain `bl next` is read-only. On empty results, read `--explain` reasons instead of guessing readiness.
 - Heartbeat before half the TTL, including during long work.
 - `bl done` writes, then releases. To stop incomplete, persist progress and blockers, then `bl release ID --session S`. Inspect both `transition.status` and `transition.claim` on every status write.
-- Under a verified `worklease run` (`WORKLEASE_RUN_ID` set), the supervisor owns the claim: do not claim, heartbeat, or release.
+- Under a verified `worklease run` (`WORKLEASE_RUN_ID` set), follow the `worklease` skill's supervised-run rules: do not claim, heartbeat, or release, and write `$WORKLEASE_RUN_RESULT` before exiting.
 
 Without coordination, a status is not a claim; do not select an item already in an active status unless it was handed to you.
 
@@ -30,7 +30,7 @@ Without coordination, a status is not a claim; do not select an item already in 
 
 A handoff (`bl handoff ID - --session S --json`) records what this session did and where it stopped; it needs a session but no claim. Read prior sessions' handoffs with `bl history ID --json` before resuming an item.
 
-For a linked PR phase, the item is the leading `PREFIX-N` of the PR's head branch, upper-cased (`bl-12-fix-login` is `BL-12`); read the branch from the PR, never the current checkout. Run `bl -C DIR` from a local checkout of the PR's repository, and record one or two lines: what you did and what's next. Pass your harness's session ID (for example `CLAUDE_CODE_SESSION_ID`). Skip silently without a checkout, a session ID, or an item: exit 3 means the branch names no item. Report a failed handoff; never fail the calling pass for one.
+For a linked PR phase, take the PR head branch's basename (after any `/`, so both `bl-12-fix-login` and `feat/bl-12-fix-login` yield `BL-12`) and extract its leading `PREFIX-N`, upper-cased; read the branch from the PR, never the current checkout. Run `bl -C DIR` from a local checkout of the PR's repository, and record one or two lines: what you did and what's next. Pass your harness's session ID (`PI_LOOP_RUN_ID` when in a Pi loop, otherwise `PI_SESSION_ID` in Pi or `CLAUDE_CODE_SESSION_ID` in Claude Code). Skip silently without a checkout, a session ID, or an item: exit 3 means the branch names no item. Report a failed handoff; never fail the calling pass for one.
 
 ## Items
 

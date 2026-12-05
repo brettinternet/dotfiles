@@ -61,13 +61,19 @@ write_skill() {
     printf '%s\n' '---'
     printf 'name: %s\n' "$name"
     printf 'description: %s\n' "$description"
+    printf '%s\n' 'disable-model-invocation: true'
     if [ -n "$argument_hint" ]; then
       printf 'argument-hint: %s\n' "$argument_hint"
     fi
     printf '%s\n' '---'
     printf '%s\n' "$skill_marker"
     # shellcheck disable=SC2016
-    printf '\nWhen explicitly invoked as `$%s`, treat the text supplied with the invocation as `$ARGUMENTS`. Where the command uses `$1`, `$2`, or `$@`, interpret them as the first, second, or all supplied arguments.\n\n' "$name"
+    if grep -Fq '$ARGUMENTS' "$command"; then
+      # shellcheck disable=SC2016
+      printf '\nWhen explicitly invoked as `/skill:%s`, `/%s`, or `$%s`, treat the text supplied with the invocation as `$ARGUMENTS`.\n\n' "$name" "$name" "$name"
+    else
+      printf '\n'
+    fi
     command_body "$command"
   } > "$skill_dir/SKILL.md"
 }

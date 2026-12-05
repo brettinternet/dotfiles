@@ -1,0 +1,6 @@
+interface:
+  display_name: "Thermo-Nuclear Code Quality Review"
+  short_description: "Run an explicitly requested, unusually strict maintainability review"
+  default_prompt: "Use $thermo-nuclear-code-quality-review to run an unusually strict maintainability audit."
+policy:
+  allow_implicit_invocation: false

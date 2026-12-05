@@ -4,7 +4,7 @@ set -u
 
 usage() {
   cat <<'EOF'
-Usage: context-editor [--no-terminal] [--mode MODE] FILE
+Usage: context-editor [--no-terminal] [--no-wait] [--mode MODE] FILE
        context-editor --child FILE COMPLETION_FILE NVIM
 
 Open an external-editor file without covering the calling pane when possible.
@@ -17,13 +17,14 @@ Modes:
   herdr-tab    Neovim in a new tab in the current Herdr workspace
   tmux-pane    Neovim in a new pane beside the current tmux pane
   ghostty      Neovim in a new Ghostty window (macOS)
-  code         VS Code using --wait
+  code         VS Code using --wait (unless --no-wait)
   terminal     Neovim (or Vim fallback) in the current terminal
 
 CONTEXT_EDITOR_MODE sets the default mode (default: auto).
 CONTEXT_EDITOR_NVIM and CONTEXT_EDITOR_CODE override the nvim/code executables.
 CONTEXT_EDITOR_GHOSTTY_APP overrides the Ghostty application path.
 --no-terminal refuses foreground terminal mode when no detached editor is reachable.
+--no-wait opens the detached editor and exits without waiting or closing it.
 EOF
 }
 
@@ -178,10 +179,12 @@ shell_join() {
 }
 
 run_herdr() {
-  local kind=$1 file=$2 nvim=$3 created pane_id='' tab_id='' current workspace_id direction completion_file child_command status=0
+  local kind=$1 file=$2 nvim=$3 created pane_id='' tab_id='' current workspace_id direction completion_file='' child_command status=0
   herdr_context || die "mode '$kind' requires a reachable current Herdr pane"
-  completion_file="$(mktemp "${TMPDIR:-/tmp}/context-editor.XXXXXX")" || die "could not create completion file"
-  : >"$completion_file"
+  if [[ "$wait_editor" -eq 1 ]]; then
+    completion_file="$(mktemp "${TMPDIR:-/tmp}/context-editor.XXXXXX")" || die "could not create completion file"
+    : >"$completion_file"
+  fi
 
   cleanup_herdr() {
     if [[ -n "$tab_id" ]]; then
@@ -189,7 +192,7 @@ run_herdr() {
     elif [[ -n "$pane_id" ]]; then
       herdr pane close "$pane_id" >/dev/null 2>&1 || true
     fi
-    [[ ! -e "$completion_file" ]] || unlink "$completion_file"
+    [[ -z "$completion_file" || ! -e "$completion_file" ]] || unlink "$completion_file"
   }
   abort_herdr() {
     cleanup_herdr
@@ -211,6 +214,13 @@ run_herdr() {
     pane_id="$(jq -er '.result.pane.pane_id' <<<"$created")" || die "Herdr did not return a pane"
   fi
 
+  if [[ "$wait_editor" -eq 0 ]]; then
+    child_command="exec $(shell_join "$nvim" "$file" -c 'setlocal wrap')"
+    herdr pane run "$pane_id" "$child_command" >/dev/null || die "could not start Neovim in Herdr pane $pane_id"
+    trap - EXIT HUP INT TERM
+    return 0
+  fi
+
   child_command="$(shell_join "$self" --child "$file" "$completion_file" "$nvim")"
   herdr pane run "$pane_id" "$child_command" >/dev/null || die "could not start Neovim in Herdr pane $pane_id"
   wait_for_child "$completion_file" || status=$?
@@ -220,8 +230,16 @@ run_herdr() {
 }
 
 run_tmux() {
-  local file=$1 nvim=$2 pane_id='' completion_file child_command status=0
+  local file=$1 nvim=$2 pane_id='' completion_file='' child_command status=0
   tmux_context || die "mode 'tmux-pane' requires a reachable current tmux pane"
+
+  if [[ "$wait_editor" -eq 0 ]]; then
+    child_command="$(shell_join "$nvim" "$file" -c 'setlocal wrap')"
+    tmux split-window -h -t "$TMUX_PANE" -P -F '#{pane_id}' -c "$PWD" "$child_command" >/dev/null ||
+      die "could not split current tmux pane"
+    return 0
+  fi
+
   completion_file="$(mktemp "${TMPDIR:-/tmp}/context-editor.XXXXXX")" || die "could not create completion file"
   : >"$completion_file"
 
@@ -249,10 +267,29 @@ run_tmux() {
 }
 
 run_ghostty() {
-  local file=$1 nvim=$2 completion_file terminal_id='' status=0
+  local file=$1 nvim=$2 completion_file='' terminal_id='' command_text status=0
   [[ "$(uname -s)" == "Darwin" ]] || die "mode 'ghostty' is only supported on macOS"
   command -v osascript >/dev/null 2>&1 || die "mode 'ghostty' requires osascript"
   ghostty_app >/dev/null || die "Ghostty.app was not found"
+
+  if [[ "$wait_editor" -eq 0 ]]; then
+    command_text="$(shell_join "$nvim" "$file" -c 'setlocal wrap')"
+    terminal_id="$(osascript - "$command_text" "$PWD" <<'APPLESCRIPT'
+on run argv
+  set commandText to item 1 of argv
+  set workingDirectory to item 2 of argv
+  tell application "Ghostty"
+    set editorWindow to new window with configuration {command:commandText, initial working directory:workingDirectory, wait after command:false}
+    activate
+    return id of first terminal of editorWindow
+  end tell
+end run
+APPLESCRIPT
+    )" || die "could not open Ghostty editor window"
+    [[ -n "$terminal_id" ]] || die "Ghostty did not return the created terminal"
+    return 0
+  fi
+
   completion_file="$(mktemp "${TMPDIR:-/tmp}/context-editor.XXXXXX")" || die "could not create completion file"
   : >"$completion_file"
 
@@ -302,6 +339,7 @@ APPLESCRIPT
 }
 
 allow_terminal=1
+wait_editor=1
 mode="${CONTEXT_EDITOR_MODE:-auto}"
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   usage
@@ -311,15 +349,30 @@ if [[ "${1:-}" == "--child" ]]; then
   [[ $# -eq 4 ]] || die "--child requires FILE, COMPLETION_FILE, and NVIM"
   run_child "$2" "$3" "$4"
 fi
-if [[ "${1:-}" == "--no-terminal" ]]; then
-  allow_terminal=0
-  shift
-fi
-if [[ "${1:-}" == "--mode" ]]; then
-  [[ $# -ge 3 ]] || die "--mode requires MODE and FILE"
-  mode=$2
-  shift 2
-fi
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --no-terminal)
+      allow_terminal=0
+      shift
+      ;;
+    --no-wait)
+      wait_editor=0
+      shift
+      ;;
+    --mode)
+      [[ $# -ge 3 ]] || die "--mode requires MODE and FILE"
+      mode=$2
+      shift 2
+      ;;
+    --)
+      shift
+      break
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
 [[ $# -eq 1 ]] || die "expected one file; run context-editor --help for usage"
 file=$1
 [[ -e "$file" ]] || die "file does not exist: $file"
@@ -329,6 +382,9 @@ self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 [[ "$mode" != "ask" ]] || mode="$(choose_mode)"
 if [[ "$mode" == "terminal" && "$allow_terminal" -eq 0 ]]; then
   die "no detached editor is reachable; refusing foreground terminal mode"
+fi
+if [[ "$mode" == "terminal" && "$wait_editor" -eq 0 ]]; then
+  die "--no-wait cannot be used with foreground terminal mode"
 fi
 
 nvim=''
@@ -348,7 +404,13 @@ case "$mode" in
   herdr-pane|herdr-tab) run_herdr "$mode" "$file" "$nvim" ;;
   tmux-pane) run_tmux "$file" "$nvim" ;;
   ghostty) run_ghostty "$file" "$nvim" ;;
-  code) "${CONTEXT_EDITOR_CODE:-code}" --wait "$file" ;;
+  code)
+    if [[ "$wait_editor" -eq 0 ]]; then
+      "${CONTEXT_EDITOR_CODE:-code}" "$file"
+    else
+      "${CONTEXT_EDITOR_CODE:-code}" --wait "$file"
+    fi
+    ;;
   terminal) "$nvim" "$file" -c 'setlocal wrap' ;;
   *) die "unknown mode '$mode'" ;;
 esac
