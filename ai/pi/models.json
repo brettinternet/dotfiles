@@ -16,23 +16,26 @@
     "anthropic": {
       "modelOverrides": {
         "claude-fable-5-1": {
-          "contextWindow": 272000
+          "contextWindow": 400000
         },
         "claude-opus-5-5": {
-          "contextWindow": 272000
+          "contextWindow": 400000
         },
         "claude-sonnet-5": {
-          "contextWindow": 272000
+          "contextWindow": 400000
+        },
+        "claude-haiku-5-5": {
+          "contextWindow": 400000
         }
       }
     },
     "openrouter": {
       "modelOverrides": {
         "google/gemini-4-neon": {
-          "contextWindow": 272000
+          "contextWindow": 400000
         },
         "anthropic/claude-sonnet-5.5": {
-          "contextWindow": 272000
+          "contextWindow": 400000
         },
         "openai/gpt-6.2-sol": {
           "contextWindow": 272000
@@ -44,16 +47,16 @@
           "contextWindow": 272000
         },
         "~anthropic/claude-fable-latest": {
-          "contextWindow": 272000
+          "contextWindow": 400000
         },
         "anthropic/claude-opus-5.5": {
-          "contextWindow": 272000
+          "contextWindow": 400000
         },
         "deepseek/deepseek-v4.1-flash-1017": {
-          "contextWindow": 272000
+          "contextWindow": 400000
         },
         "z-ai/glm-5.3": {
-          "contextWindow": 272000
+          "contextWindow": 400000
         }
       }
     }
