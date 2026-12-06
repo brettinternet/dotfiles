@@ -85,6 +85,10 @@ describe("local destructive target policy", () => {
     expect(decision.reason).toContain("Use `trash` instead");
   });
 
+  test("fails closed on overly nested commands", () => {
+    expect(localDestructiveTargetDecision("echo ok", home, 5).deny).toBe(true);
+  });
+
   test.each(["trash /", `trash ${home}`, `trash "${home}/.dotfiles"`, `trash ${home}/.ssh`])(
     "blocks protected roots: %s",
     (command: string) => {
@@ -254,6 +258,23 @@ describe("local Bash integrity policy", () => {
 
   test("allows ordinary Bash commands without path-bearing searches", () => {
     expect(localBashIntegrityDecision({ command: "git status --short && bun --version" }, cwd).deny).toBe(false);
+  });
+
+  test("parses space-separated long options in rg and grep accurately", () => {
+    for (const command of [
+      "rg -l 'ai/' --glob '*.yaml' Makefile install",
+      "rg --type py --max-count 5 --regexp 'foo.*bar' .",
+      "grep --exclude '*.bak' --regexp 'a*b' .",
+    ]) {
+      expect(localBashIntegrityDecision({ command }, cwd).deny).toBe(false);
+    }
+    for (const command of [
+      "grep --exclude-from ../outside/patterns needle .",
+      "rg --file ../outside/patterns .",
+      "rg --glob '*.yaml' needle ../outside",
+    ]) {
+      expect(localBashIntegrityDecision({ command }, cwd).deny).toBe(true);
+    }
   });
 });
 

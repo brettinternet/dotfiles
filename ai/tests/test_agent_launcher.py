@@ -112,7 +112,8 @@ class AgentLauncherTests(unittest.TestCase):
         self.environment = {key: value for key, value in os.environ.items()
                             if not key.startswith("HERDR_")}
         self.environment.update(PATH=f"{self.root}:{os.environ['PATH']}",
-                                CALLS=str(self.calls), STATE=str(self.state))
+                                CALLS=str(self.calls), STATE=str(self.state),
+                                AGENT_POLL_INTERVAL="0.02")
         for name in ("herdr", "pi", "claude", "codex"):
             child = self.root / name
             child.write_text(f"#!{sys.executable}\n{CHILD}")
@@ -356,10 +357,17 @@ class AgentLauncherTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.calls.write_text("")
                 self.state.write_text(json.dumps({"started": identity, "snapshots": snapshots, "repeat_last": True}))
-                start = time.monotonic()
-                result = self.run_agent("alice", "-t", "--close-on-done", "--retain-for", "1s",
-                                        "--prompt", "Review it", code=code)
-                elapsed = time.monotonic() - start
+                saved_poll = self.environment.get("AGENT_POLL_INTERVAL")
+                if label == "resumed":
+                    self.environment["AGENT_POLL_INTERVAL"] = "0.5"
+                try:
+                    start = time.monotonic()
+                    result = self.run_agent("alice", "-t", "--close-on-done", "--retain-for", "1s",
+                                            "--prompt", "Review it", code=code)
+                    elapsed = time.monotonic() - start
+                finally:
+                    if saved_poll is not None:
+                        self.environment["AGENT_POLL_INTERVAL"] = saved_poll
                 self.assertEqual(closed, any(call[:2] == ["pane", "close"] for call in self.commands()))
                 if closed or label == "focused":
                     self.assertGreaterEqual(elapsed, 2 if label == "resumed" else 1)

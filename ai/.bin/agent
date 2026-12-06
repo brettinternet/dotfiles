@@ -50,6 +50,17 @@ LIVE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 DEFAULT_STARTUP_TIMEOUT = 30
 PI_LAUNCHERS_PATH = Path(__file__).resolve().parents[1] / "pi/launchers.json"
 
+
+def poll_interval() -> float:
+    raw = os.environ.get("AGENT_POLL_INTERVAL")
+    if raw is None:
+        return 0.5
+    try:
+        value = float(raw)
+    except ValueError:
+        return 0.5
+    return max(0.01, min(value, 5.0))
+
 EXAMPLES = """\
 examples:
   agent alice                            Pi in this terminal
@@ -337,6 +348,7 @@ def watch_agent(h, pane: str, name: str, started: dict, *, wait: bool, close: bo
             raise ValueError("Cannot establish launched agent identity; wait cancelled")
         close = False
         print("agent: auto-close cancelled (incomplete identity); still waiting for process exit", file=sys.stderr)
+    interval = poll_interval()
     working = False
     blocked = False
     deadline = None
@@ -349,7 +361,7 @@ def watch_agent(h, pane: str, name: str, started: dict, *, wait: bool, close: bo
                                              "exit_code": None}}), flush=True)
                 return
         if not close:
-            time.sleep(0.5)
+            time.sleep(interval)
             continue
         completed = deadline is not None
         try:
@@ -389,7 +401,7 @@ def watch_agent(h, pane: str, name: str, started: dict, *, wait: bool, close: bo
                 if deadline is None:
                     deadline = time.monotonic() + retention
                 if time.monotonic() < deadline:
-                    time.sleep(0.5)
+                    time.sleep(min(interval, max(0.01, deadline - time.monotonic())))
                     current = None
                     continue
                 # The user is looking at it; leave closing to them.
@@ -414,7 +426,7 @@ def watch_agent(h, pane: str, name: str, started: dict, *, wait: bool, close: bo
             if process is not None and process[1] == birth:
                 print(f"agent: auto-close cancelled ({error}); still waiting for process exit", file=sys.stderr)
             continue  # Natural exit can also race any lifecycle query or close.
-        time.sleep(0.5)
+        time.sleep(interval)
         current = None
 
 

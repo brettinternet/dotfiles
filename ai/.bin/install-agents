@@ -4,18 +4,28 @@ set -eu
 
 source_dir=${1:-ai/agents}
 claude_dir=${2:-"$HOME/.claude/agents"}
-opencode_dir=${3:-"$HOME/.config/opencode/agents"}
-codex_dir=${4:-"$HOME/.codex/agents"}
-codex_config=${5:-"$HOME/.codex/config.toml"}
-pi_dir=${6:-"$HOME/.pi/agent/agents"}
-omp_dir=${7:-"$HOME/.omp/agent/agents"}
+codex_dir=${3:-"$HOME/.codex/agents"}
+codex_config=${4:-"$HOME/.codex/config.toml"}
+pi_dir=${5:-"$HOME/.pi/agent/agents"}
 dotfiles=${DOTFILES:-$(pwd -P)}
 
-tool_enabled() {
-  "$dotfiles/ai/.bin/ai-tool-enabled" "$1"
-}
-
 "$dotfiles/ai/.bin/ai-tool-enabled" --validate
+
+claude_enabled=0
+pi_enabled=0
+codex_enabled=0
+if "$dotfiles/ai/.bin/ai-tool-enabled" claude; then claude_enabled=1; fi
+if "$dotfiles/ai/.bin/ai-tool-enabled" pi; then pi_enabled=1; fi
+if "$dotfiles/ai/.bin/ai-tool-enabled" codex; then codex_enabled=1; fi
+
+tool_enabled() {
+  case "$1" in
+    claude) [ "$claude_enabled" -eq 1 ] ;;
+    pi) [ "$pi_enabled" -eq 1 ] ;;
+    codex) [ "$codex_enabled" -eq 1 ] ;;
+    *) return 1 ;;
+  esac
+}
 
 # Generated markdown definitions must stay byte-identical to the canonical body,
 # so ownership lives in a per-directory manifest instead of an in-file marker.
@@ -194,12 +204,26 @@ for source in "$source_dir"/*.md; do
       printf 'Refusing to overwrite unmanaged Codex agent: %s\n' "$target" >&2
       exit 1
     fi
-    if grep -q '"""' "$source"; then
-      printf 'Agent body contains unsupported TOML triple quotes: %s\n' "$source" >&2
+    if grep -Fq "'''" "$source"; then
+      printf 'Agent body contains unsupported TOML literal triple quotes: %s\n' "$source" >&2
       exit 1
     fi
   fi
 done
+
+agent_routes=''
+if tool_enabled claude || tool_enabled codex; then
+  agent_routes=$(python3 "$dotfiles/ai/generate-config.py" --agent-routes)
+fi
+
+lookup_route() {
+  route_line=$(printf '%s\n' "$agent_routes" | awk -v r="$1" -v h="$2" '$1 == r && $2 == h { print $3 " " $4; exit }')
+  if [ -z "$route_line" ]; then
+    printf 'unknown agent route: %s/%s\n' "$1" "$2" >&2
+    exit 1
+  fi
+  printf '%s\n' "$route_line"
+}
 
 claude_names=''
 pi_names=''
@@ -215,7 +239,7 @@ for source in "$source_dir"/*.md; do
   [ -n "$claude_name" ] || claude_name=$role
 
   if ships "$source" claude; then
-    route=$(python3 "$dotfiles/ai/generate-config.py" --agent-route "$role" claude)
+    route=$(lookup_route "$role" claude)
     model=${route%% *}
     effort=${route#* }
     {
@@ -261,7 +285,7 @@ for source in "$source_dir"/*.md; do
 
   if ships "$source" codex; then
     target="$codex_dir/$role.toml"
-    route=$(python3 "$dotfiles/ai/generate-config.py" --agent-route "$role" codex)
+    route=$(lookup_route "$role" codex)
     model=${route%% *}
     effort=${route#* }
     {
@@ -271,9 +295,9 @@ for source in "$source_dir"/*.md; do
       if [ "$read_only" = true ]; then
         printf '%s\n' 'sandbox_mode = "read-only"'
       fi
-      printf '%s\n\n' 'developer_instructions = """'
+      printf "%s\n\n" "developer_instructions = '''"
       body "$source"
-      printf '%s\n' '"""'
+      printf "%s\n" "'''"
     } > "$target"
 
     escaped_description=$(printf '%s' "$description" | sed 's/\\/\\\\/g; s/"/\\"/g')
@@ -287,10 +311,6 @@ done
 
 if tool_enabled claude; then reconcile "$claude_dir" "$claude_names"; else retire_managed_directory "$claude_dir"; fi
 if tool_enabled pi; then reconcile "$pi_dir" "$pi_names"; else retire_managed_directory "$pi_dir"; fi
-retire_managed_directory "$opencode_dir"
-retire_managed_directory "$omp_dir"
-# configure-ai-tools retires the rest of OMP's managed files first.
-rmdir "$(dirname "$omp_dir")" "$(dirname "$(dirname "$omp_dir")")" 2>/dev/null || true
 
 for target in "$codex_dir"/*.toml; do
   [ -f "$target" ] || continue
@@ -318,9 +338,6 @@ if ! tool_enabled codex &&
   rmdir "$codex_dir" 2>/dev/null || true
   exit 0
 fi
-
-codex_enabled=0
-if tool_enabled codex; then codex_enabled=1; fi
 
 tmp=$(mktemp "$codex_config.tmp.XXXXXX")
 awk \

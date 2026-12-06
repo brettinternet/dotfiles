@@ -68,6 +68,7 @@ tasks:
       - python3 -m unittest discover -s darwin/tests
       - task: test-hammerspoon
       - bun test ai/tests
+      - PYTHONPATH="$(pwd -P)/dotbot/lib/pyyaml/lib" python3 -m unittest discover -s ai/tests
       - git diff --check
       - python3 ai/generate-config.py --check
       - python3 themes/kaile.py --check
@@ -82,6 +83,7 @@ tasks:
       - python3 -m unittest discover -s darwin/tests
       - task: test-hammerspoon
       - bun test ai/tests
+      - PYTHONPATH="$(pwd -P)/dotbot/lib/pyyaml/lib" python3 -m unittest discover -s ai/tests
       - git diff --cached --check
       - python3 ai/generate-config.py --check
       - python3 themes/kaile.py --check
@@ -108,6 +110,7 @@ tasks:
         bash -euo pipefail -c '
           posix_shell_files=()
           shell_files=()
+          python_files=()
           zsh_files=()
           lua_files=()
           nvim_lua_files=()
@@ -122,6 +125,9 @@ tasks:
               *.sh|*.bash|*.ksh|*.bashrc|*.bash_profile|*.bash_login|*.bash_logout)
                 shell_files+=("$file")
                 ;;
+              *.py)
+                python_files+=("$file")
+                ;;
               ai/.bin/*|base/.bin/*)
                 if [[ -f "$file" ]]; then
                   IFS= read -r first_line < "$file" || true
@@ -131,6 +137,9 @@ tasks:
                       ;;
                     "#!/bin/bash"|"#!/usr/bin/env bash")
                       shell_files+=("$file")
+                      ;;
+                    "#!/usr/bin/env python3"|"#!/usr/bin/python3")
+                      python_files+=("$file")
                       ;;
                   esac
                 fi
@@ -157,6 +166,9 @@ tasks:
           fi
           if ((${#shell_files[@]})); then
             shellcheck -- "${shell_files[@]}"
+          fi
+          if ((${#python_files[@]})); then
+            python3 -c "import pathlib, sys; [compile(pathlib.Path(p).read_text(encoding=\"utf-8\"), p, \"exec\") for p in sys.argv[1:]]" "${python_files[@]}"
           fi
           for file in "${zsh_files[@]}"; do
             zsh -n -- "$file"

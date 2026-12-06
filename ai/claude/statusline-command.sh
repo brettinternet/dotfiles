@@ -1,12 +1,24 @@
 #!/usr/bin/env bash
 input=$(cat)
 
-cwd=$(echo "$input" | jq -r '.workspace.current_dir // .cwd')
-model=$(echo "$input" | jq -r '.model.display_name')
-effort=$(echo "$input" | jq -r '.effort.level // empty')
-used=$(echo "$input" | jq -r '.context_window.used_percentage // empty')
-added=$(echo "$input" | jq -r '.cost.total_lines_added // 0')
-removed=$(echo "$input" | jq -r '.cost.total_lines_removed // 0')
+cwd="" model="" effort="" used="" added=0 removed=0
+{
+  IFS= read -r -d '' cwd
+  IFS= read -r -d '' model
+  IFS= read -r -d '' effort
+  IFS= read -r -d '' used
+  IFS= read -r -d '' added
+  IFS= read -r -d '' removed
+} < <(
+  jq -j '[
+    (.workspace.current_dir // .cwd // ""),
+    (.model.display_name // ""),
+    (.effort.level // ""),
+    ((.context_window.used_percentage // "") | tostring),
+    ((.cost.total_lines_added // 0) | tostring),
+    ((.cost.total_lines_removed // 0) | tostring)
+  ] | join("\u0000") + "\u0000"' <<<"$input"
+)
 
 home="$HOME"
 short_cwd="${cwd/#$home/\~}"
@@ -54,7 +66,8 @@ if [ -n "$CLAUDE_STATUSLINE_HTTP_URL" ]; then
     else
       status="down"
     fi
-    printf '%s' "$status" > "$cache"
+    cache_tmp="$cache.tmp.$$"
+    printf '%s' "$status" > "$cache_tmp" && mv "$cache_tmp" "$cache"
   fi
   if [ "$status" = "up" ]; then
     server=$(printf '\033[32m●\033[0m')
@@ -82,4 +95,4 @@ parts+=("$(printf '\033[90m%s\033[0m' "$model")")
 [ -n "$used" ] && [ "$used" != "null" ] && parts+=("$(printf '\033[90m%s%%\033[0m' "$(printf '%.0f' "$used")")")
 
 # Pad a little from the left so the line breathes.
-printf '  %s' "$(IFS='  '; echo "${parts[*]}")"
+printf '  %s' "$(IFS=' '; echo "${parts[*]}")"

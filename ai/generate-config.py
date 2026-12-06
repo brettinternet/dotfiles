@@ -310,8 +310,16 @@ def main() -> int:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--profile-output", metavar="PROFILE")
     parser.add_argument("--agent-route", nargs=2, metavar=("ROLE", "HARNESS"))
+    parser.add_argument("--agent-routes", action="store_true")
     args = parser.parse_args()
     manifest = Manifest(AI_ROOT / "manifest.yaml")
+    if args.agent_routes:
+        for role in sorted(manifest.agent_prompts):
+            for harness in sorted(CLI_AGENT_PROFILES):
+                profile_name, _ = CLI_AGENT_PROFILES[harness]
+                if profile_name in manifest.profiles and role in manifest.profiles[profile_name]["agents"]:
+                    print(f"{role} {harness} {manifest.agent_route(role, harness)}")
+        return 0
     if args.agent_route:
         role, harness = args.agent_route
         if role not in manifest.agent_prompts or harness not in CLI_AGENT_PROFILES:

@@ -588,15 +588,20 @@ function searchPathOperands(executable: string, words: string[]): string[] {
     if (!optionsEnded && word.startsWith("-")) {
       const equals = word.indexOf("=");
       const option = equals === -1 ? word : word.slice(0, equals);
-      const shortOption = word.length > 2 && !word.startsWith("--") ? word.slice(0, 2) : option;
-      const matchedOption = spec.values.has(option) ? option : spec.values.has(shortOption) ? shortOption : undefined;
+      const isShort = !word.startsWith("--");
+      const shortOption = isShort && word.length > 2 ? word.slice(0, 2) : option;
+      const matchedOption = spec.values.has(option)
+        ? option
+        : isShort && spec.values.has(shortOption)
+          ? shortOption
+          : undefined;
       if (!matchedOption) {
         if (option === "--files") filesMode = true;
         continue;
       }
       if (spec.patterns.has(matchedOption)) patternFromOption = true;
       let value = equals === -1 ? undefined : word.slice(equals + 1);
-      if (value === undefined && shortOption === matchedOption && word.length > 2) value = word.slice(2);
+      if (value === undefined && isShort && shortOption === matchedOption && word.length > 2) value = word.slice(2);
       if (value === undefined) value = words[++index];
       if (value !== undefined && spec.files.has(matchedOption)) optionFiles.push(value);
       continue;
@@ -787,7 +792,9 @@ function checkProtectedDeletionTargets(words: string[], home: string): Decision 
 }
 
 export function localDestructiveTargetDecision(command: string, home = homedir(), depth = 0): Decision {
-  if (depth > 4) return ALLOW;
+  if (depth > 4) {
+    return { deny: true, reason: "Blocked overly nested shell command." };
+  }
   const substitutions: string[] = [];
   const statements = splitShellSequence(command, false, substitutions);
   if (!statements) {
@@ -1371,7 +1378,12 @@ export default function dcgGuard(pi: ExtensionAPI): void {
 
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash") return;
-    let decision: Decision = await directoryAccess(event.input, ctx);
+    let decision: Decision;
+    try {
+      decision = await directoryAccess(event.input, ctx);
+    } catch (error) {
+      return { block: true, reason: `Blocked because directory access state is invalid: ${String(error)}` };
+    }
     if (decision.deny) return { block: true, reason: decision.reason };
 
     const command = String(event.input?.command ?? "");
