@@ -28,15 +28,15 @@ getMonitorGeometry () {
 
   for mon in ${MONITORS}; do
   # Parse the geometry of the monitor
-  MONW=$(echo ${mon} | awk -F "[x+]" '{print $1}')
-  MONH=$(echo ${mon} | awk -F "[x+]" '{print $2}')
-  MONX=$(echo ${mon} | awk -F "[x+]" '{print $3}')
-  MONY=$(echo ${mon} | awk -F "[x+]" '{print $4}')
+  MONW=$(echo "${mon}" | awk -F "[x+]" '{print $1}')
+  MONH=$(echo "${mon}" | awk -F "[x+]" '{print $2}')
+  MONX=$(echo "${mon}" | awk -F "[x+]" '{print $3}')
+  MONY=$(echo "${mon}" | awk -F "[x+]" '{print $4}')
   # Use a simple collision check
-  if (( ${XMOUSE} >= ${MONX} )); then
-    if (( ${XMOUSE} <= ${MONX}+${MONW} )); then
-      if (( ${YMOUSE} >= ${MONY} )); then
-        if (( ${YMOUSE} <= ${MONY}+${MONH} )); then
+  if (( XMOUSE >= MONX )); then
+    if (( XMOUSE <= MONX + MONW )); then
+      if (( YMOUSE >= MONY )); then
+        if (( YMOUSE <= MONY + MONH )); then
           # We have found our monitor!
           echo "${MONW}x${MONH}+${MONX}+${MONY}"
         fi
@@ -46,7 +46,7 @@ getMonitorGeometry () {
   done
 }
 
-ARGS=( "-b 3" "-u" )
+ARGS=( "-b" "3" "-u" )
 OPEN_FILE=false
 
 usage () {
@@ -77,7 +77,7 @@ while getopts ":hmwsd:g" opt; do
     m)
       GEOMETRY=$(getMonitorGeometry)
       if [ -n "$GEOMETRY" ]; then
-          ARGS+=( "-g $GEOMETRY" )
+          ARGS+=( "-g" "$GEOMETRY" )
       fi
       ;;
     # Window
@@ -85,7 +85,7 @@ while getopts ":hmwsd:g" opt; do
       WINDOW_HEX=$(currentWindowId)
       WINDOW_DEC=$(hexToDecimal "$WINDOW_HEX")
       OPTIONAL_DETAILS="_$(currentWindowClass "$WINDOW_HEX")"
-      ARGS+=( "-i $WINDOW_DEC" )
+      ARGS+=( "-i" "$WINDOW_DEC" )
       ;;
     # Select
     s)
@@ -93,7 +93,7 @@ while getopts ":hmwsd:g" opt; do
       ;;
     # Delay
     d)
-      ARGS+=( "-d ${OPTARG}" )
+      ARGS+=( "-d" "${OPTARG}" )
       ;;
     # Open with Gimp
     g)
@@ -113,9 +113,8 @@ shift $((OPTIND - 1))
 FILE="$HOME/Downloads/screenshot_$(date +%Y-%m-%d_%H-%M-%S_%N)$OPTIONAL_DETAILS.png"
 
 ARGS+=( "$FILE" )
-maim ${ARGS[@]}
 
-if [ $? -eq 0 ]; then
+if maim "${ARGS[@]}"; then
   notify-send -a 'system' "$NAME" 'Captured' &>/dev/null
 else
   notify-send -a 'system' "$NAME" 'Failed' &>/dev/null
@@ -124,5 +123,5 @@ fi
 i3-msg -q border pixel "$DEFAULT_I3_BORDER_PIXEL"
 
 if [ -f "$FILE" ] && [ "$OPEN_FILE" = true ]; then
-  gimp $FILE &>/dev/null &
+  gimp "$FILE" &>/dev/null &
 fi

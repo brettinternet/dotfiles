@@ -8,10 +8,12 @@ jobs:
     schedule: "55 5-16 * * *"
     run: >-
       git fetch --quiet --prune origin &&
-      [ "$(git branch --show-current)" = main ] &&
-      git diff --quiet --ignore-submodules HEAD &&
-      git merge-base --is-ancestor HEAD origin/main
-      || exit 3;
+      if [ "$(git branch --show-current)" != main ] ||
+      ! git diff --quiet --ignore-submodules HEAD ||
+      ! git merge-base --is-ancestor HEAD origin/main ||
+      [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
+      exit 3;
+      fi;
       git merge --ff-only --quiet origin/main
     noop_exit_code: 3
     timeout: 5m
@@ -35,7 +37,7 @@ jobs:
       "make ai ${NOON_STATUS}. See noon logs ${NOON_RUN_ID}."
 
   update:
-    description: Install AI dotfiles each morning.
+    description: Update user-managed dependencies each morning.
     schedule: every day at 6:10am
     run: make up
     on_failure: >-

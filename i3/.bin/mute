@@ -19,10 +19,10 @@ EOF
 
 # If matching process is running, kill it to renew our timeout
 for PID in $(pidof -x "$NAME"); do
-  if [ $PID != $$ ]; then
+  if [ "$PID" != "$$" ]; then
     # Process is already running, kill group (children too)
-    # kill -- -$(ps -o pgid= $PID | grep -o [0-9]*)
-    kill -9 $PID
+    # kill -- -$(ps -o pgid= "$PID" | grep -o '[0-9]*')
+    kill -9 "$PID"
   fi
 done
 

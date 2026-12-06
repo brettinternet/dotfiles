@@ -7,6 +7,11 @@
 - create:
     - ~/Downloads
 
+- clean:
+    - ~/.config
+    - ~/.bin
+    - ~/.functions
+
 - link:
     ~/.i3profile:
       path: i3/.i3profile
@@ -14,7 +19,7 @@
       path: i3/.xbindkeysrc
     ~/.xbindkeysrc-mouse:
       path: i3/.xbindkeysrc-mouse
-      if: 'xinput | grep -q "Logitech MX Master"'
+      if: 'command -v xinput >/dev/null 2>&1 && xinput 2>/dev/null | grep -q "Logitech MX Master"'
     ~/.bin/:
       glob: true
       path: i3/.bin/*
@@ -25,4 +30,4 @@
       path: i3/.functions/alacritty.sh
     ~/.zprofile:
       path: i3/.zprofile
-      if: '[ -x "$(command -v zsh)" ]'
+      if: "command -v zsh >/dev/null 2>&1"

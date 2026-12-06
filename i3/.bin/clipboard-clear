@@ -3,7 +3,7 @@
 APPNAME="clipboard"
 
 # Kill current daemon
-ps axf | grep 'greenclip daemon' | grep -v grep | awk '{print $1}' | xargs kill
+pkill -f 'greenclip daemon' || true
 
 # Essentially `rm -rf` history file
 # https://github.com/erebe/greenclip/issues/34#issuecomment-403276885

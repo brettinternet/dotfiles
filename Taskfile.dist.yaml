@@ -3,7 +3,9 @@
 version: "3"
 
 includes:
-  setup: Taskfile.{{OS}}.yaml
+  setup:
+    taskfile: Taskfile.{{OS}}.yaml
+    optional: true
   ai: ai/Taskfile.dist.yaml
 
 tasks:
@@ -16,7 +18,7 @@ tasks:
     desc: Install dependencies and setup environment
     aliases: [setup]
     cmds:
-      - task: setup:init
+      - '[ ! -f "Taskfile.{{OS}}.yaml" ] || task setup:init'
       - task: mise
       - task: direnv
       - task: lefthook
@@ -46,10 +48,19 @@ tasks:
         msg: Mise is not installed
 
   direnv:
-    desc: Run direnv hooks
-    cmd: direnv allow .
+    desc: Allow local direnv configuration
+    cmds:
+      - |
+        if [ -f .envrc ]; then
+          direnv allow .
+        elif [ -f "$HOME/.envrc" ]; then
+          direnv allow "$HOME"
+        fi
+    preconditions:
+      - sh: command -v direnv
+        msg: direnv is not installed
     status:
-      - '[ -x "$(command -v direnv)" ]'
+      - command -v jq >/dev/null 2>&1
       - "[[ $(direnv status --json | jq '.state.foundRC.allowed') == 0 ]]"
       - "[[ $(direnv status --json | jq '.state.loadedRC.allowed') == 0 ]]"
 
@@ -61,9 +72,16 @@ tasks:
       - command -v lefthook
       - test -f lefthook.yaml
 
+  ci:
+    desc: Run full local verification suite
+    cmds:
+      - task: check
+      - betterleaks git --redact --no-banner
+
   check:
     desc: Run checks on tracked files
     cmds:
+      - python3 -m unittest discover -s tests
       - python3 -m unittest discover -s base/tests
       - python3 -m unittest discover -s darwin/tests
       - task: test-hammerspoon
@@ -79,6 +97,7 @@ tasks:
   check-staged:
     desc: Run checks on staged files
     cmds:
+      - python3 -m unittest discover -s tests
       - python3 -m unittest discover -s base/tests
       - python3 -m unittest discover -s darwin/tests
       - task: test-hammerspoon
@@ -122,13 +141,13 @@ tasks:
               base/.profile)
                 posix_shell_files+=("$file")
                 ;;
-              *.sh|*.bash|*.ksh|*.bashrc|*.bash_profile|*.bash_login|*.bash_logout)
+              install|*.sh|*.bash|*.ksh|*.bashrc|*.bash_profile|*.bash_login|*.bash_logout)
                 shell_files+=("$file")
                 ;;
               *.py)
                 python_files+=("$file")
                 ;;
-              ai/.bin/*|base/.bin/*)
+              ai/.bin/*|base/.bin/*|i3/.bin/*|thinkpad/.bin/*)
                 if [[ -f "$file" ]]; then
                   IFS= read -r first_line < "$file" || true
                   case "$first_line" in
@@ -188,6 +207,7 @@ tasks:
     cmds:
       - git submodule update --init --recursive dotbot
       - task: test-dotbot
+      - python3 -m unittest discover -s tests
       - python3 -m unittest discover -s base/tests
       - python3 -m unittest discover -s darwin/tests
       - task: test-hammerspoon

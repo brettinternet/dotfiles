@@ -4,7 +4,7 @@
 
 Dotfiles managed with [dotbot](https://github.com/anishathalye/dotbot). Supports macOS (darwin), Linux servers, Thinkpad/Xorg, and VM guests.
 
-Make sure the checks passes after each change. Keep working until all checks pass.
+Make sure `task ci` passes after each change. Keep working until all checks pass.
 
 ## Setup
 
@@ -28,10 +28,11 @@ make server    # Linux server: base group
 make thinkpad  # Thinkpad: base + x11 + thinkpad groups
 ```
 
-## Lint
+## Lint & Verification
 
 ```sh
-task check   # runs lint checks
+task ci      # full local verification (tests, linters, secret scan)
+task check   # tests and lint checks on tracked files
 ```
 
 ## Testing

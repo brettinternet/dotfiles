@@ -2,7 +2,7 @@ INSTALL := ./install
 ALL_GROUPS := base,darwin,x11,thinkpad,i3,ai
 
 .DEFAULT_GOAL := help
-.PHONY: help install update up update-zinit update-mise update-pi update-hunk update-herdr update-brew update-gh update-nvim update-vim update-doom update-tmux update-mas update-dotbot update_dotbot uninstall uninstall-ai base server darwin mac thinkpad i3 ai
+.PHONY: help install update up update-zinit update-mise update-pi update-hunk update-herdr update-brew update-gh update-nvim update-vim update-yazi update-doom update-tmux update-mas update-dotbot update_dotbot uninstall uninstall-ai base server darwin mac thinkpad i3 ai
 
 help:
 	@printf '%s\n' \
@@ -22,8 +22,9 @@ help:
 		'  make update-herdr  update GitHub-installed Herdr plugins' \
 		'  make update-brew   update Homebrew formulae and casks' \
 		'  make update-gh     update GitHub CLI extensions' \
-		'  make update-nvim   update Neovim plugins and lazy-lock.json' \
+		'  make update-nvim   update Neovim plugins' \
 		'  make update-vim    update Vim plugins through vim-plug' \
+		'  make update-yazi   update Yazi plugins and flavors' \
 		'  make update-doom   update Doom Emacs' \
 		'  make update-tmux   update installed tmux plugins' \
 		'  make update-mas    update Mac App Store applications' \
@@ -44,9 +45,9 @@ update:
 	@$(MAKE) --no-print-directory update-gh
 	@$(MAKE) --no-print-directory update-nvim
 	@$(MAKE) --no-print-directory update-vim
+	@$(MAKE) --no-print-directory update-yazi
 	@$(MAKE) --no-print-directory update-doom
 	@$(MAKE) --no-print-directory update-tmux
-	@$(MAKE) --no-print-directory update-dotbot
 
 # Zinit exits 1 after installing a release update when TERM is unset or dumb (e.g. noon/cron).
 update-zinit:
@@ -124,6 +125,13 @@ update-vim:
 		printf '%s\n' 'Skipping Vim plugin update: vim-plug is not installed'; \
 	else \
 		vim -Nu "$$HOME/.vimrc" -n -es +'PlugUpgrade' +'PlugUpdate --sync' +qa; \
+	fi
+
+update-yazi:
+	@if command -v ya >/dev/null 2>&1; then \
+		ya pkg upgrade; \
+	else \
+		printf '%s\n' 'Skipping Yazi plugin update: ya is not installed'; \
 	fi
 
 update-doom:

@@ -4,21 +4,20 @@ TAG="playerctl"
 STATUS="$(playerctl status 2>&1)"
 
 notify_player() { # $1 - message, $2 action
-  notify-send -a 'system' "$1" -i player_$2 -h string:x-canonical-private-synchronous:$TAG
+  notify-send -a 'system' "$1" -i "player_$2" -h "string:x-canonical-private-synchronous:$TAG"
 }
 
 if [[ "$STATUS" = "No players found"  ]]; then
   notify_player "No active player" "stop"
 else
   PLAYER="$(playerctl -l | head -n 1)"
-  playerctl -p "$PLAYER" -s play-pause
-  if [ $? -eq 0 ]; then
+  if playerctl -p "$PLAYER" -s play-pause; then
     # `time playerctl play-pause` takes about 10 ms 😴
     # https://github.com/altdesktop/playerctl/issues/151
     sleep 0.15
     STATUS="$(playerctl status)"
     ACTION="$([[ "${STATUS,,}" = "playing" ]] && echo "play" || echo "pause")"
-    notify_player $PLAYER $ACTION
+    notify_player "$PLAYER" "$ACTION"
     if [[ "${PLAYER,,}" = "spotify" ]]; then
       notify-spotify &
     fi
