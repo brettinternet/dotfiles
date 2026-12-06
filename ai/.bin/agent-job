@@ -96,10 +96,6 @@ agent_state() {
   fi
 }
 
-date_days_ago() {
-  python3 -c 'import datetime, sys; print((datetime.date.today() - datetime.timedelta(days=int(sys.argv[1]))).isoformat())' "$1"
-}
-
 is_today_utc() {
   python3 -c '
 import datetime, sys
@@ -119,20 +115,36 @@ sys.exit(0 if curr and all(line in prev for line in curr) else 1)
 }
 
 expand_tokens() {
-  local s=$1 variable
-  while [[ $s =~ \{env(\?)?:([A-Za-z_][A-Za-z0-9_]*)\} ]]; do
-    variable=${BASH_REMATCH[2]}
-    [[ -n ${BASH_REMATCH[1]} || -n ${!variable:-} ]] || { echo "{env:$variable} is unset or empty" >&2; exit 1; }
-    s=${s//"${BASH_REMATCH[0]}"/${!variable:-}}
-  done
-  s=${s//"{repo}"/$repo}
-  s=${s//"{pr}"/$pr}
-  [[ $s != *"{today}"* ]] || s=${s//"{today}"/$(date_days_ago 0)}
-  [[ $s != *"{yesterday}"* ]] || s=${s//"{yesterday}"/$(date_days_ago 1)}
-  while [[ $s =~ \{today-([0-9]+)\} ]]; do
-    s=${s//"${BASH_REMATCH[0]}"/$(date_days_ago "${BASH_REMATCH[1]}")}
-  done
-  printf '%s' "$s"
+  python3 -c '
+import datetime, os, re, sys
+
+template, repo, pr = sys.argv[1], sys.argv[2], sys.argv[3]
+today = datetime.date.today()
+pattern = re.compile(
+    r"\{(?:env(\?)?:([A-Za-z_][A-Za-z0-9_]*)|repo|pr|today(?:-([0-9]+))?|yesterday)\}"
+)
+
+def replace(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if token == "{repo}":
+        return repo
+    if token == "{pr}":
+        return pr
+    if token == "{today}":
+        return today.isoformat()
+    if token == "{yesterday}":
+        return (today - datetime.timedelta(days=1)).isoformat()
+    if match.group(3) is not None:
+        return (today - datetime.timedelta(days=int(match.group(3)))).isoformat()
+    optional, name = match.group(1), match.group(2)
+    value = os.environ.get(name, "")
+    if not optional and not value:
+        print(f"{{env:{name}}} is unset or empty", file=sys.stderr)
+        sys.exit(1)
+    return value
+
+sys.stdout.write(pattern.sub(replace, template))
+' "$1" "$repo" "$pr"
 }
 
 run_gate() {
@@ -186,7 +198,7 @@ case $mode in
         exit 3
       fi
     fi
-    [[ -z $daily ]] || exec "${agent[@]}" --wait --prompt "$prompt" -- "${native[@]}"
+    [[ -z $daily ]] || exec "${agent[@]}" --wait --prompt "$prompt" -- ${native[@]+"${native[@]}"}
     if [[ -n $fingerprint && -f $state ]] && fingerprint_unchanged "$state" "$fingerprint"; then
       [[ $(<"$state") == "$fingerprint" ]] || printf '%s' "$fingerprint" >"$state"
       echo "unchanged since last pass"
@@ -195,10 +207,12 @@ case $mode in
     [[ $status == absent ]] || "$HOME/.bin/agent" --close "$live" --herdr-session default
     retention_var=$(printf %s "$name" | tr '[:lower:]-' '[:upper:]_')_RETENTION
     "${agent[@]}" --close-on-done --retain-for "${!retention_var:-${AGENT_RETENTION:-30m}}" \
-      --prompt "$prompt" -- "${native[@]}" | while IFS= read -r line; do
+      --prompt "$prompt" -- ${native[@]+"${native[@]}"} | while IFS= read -r line; do
       printf '%s\n' "$line"
-      [[ $line != *'"blocked": true'* ]] ||
-        NOON_LOG_FILE='' NOON_CONSECUTIVE_FAILURES=1 NOON_STATUS="is waiting on you in $live" noon-notify
+      if [[ $line == *'"blocked": true'* ]]; then
+        NOON_LOG_FILE='' NOON_CONSECUTIVE_FAILURES=1 NOON_STATUS="is waiting on you in $live" noon-notify ||
+          echo "agent-job: noon-notify failed" >&2
+      fi
     done
     [[ -z $pr ]] || exit 0
     mkdir -p "${state%/*}"

@@ -51,7 +51,11 @@ function collectResponse(value: unknown): { texts: string[]; urls: string[] } {
     }
     Object.values(record).forEach(visit);
   };
-  visit(value);
+  const root =
+    value && typeof value === "object" && "output" in value
+      ? (value as { output?: unknown }).output ?? value
+      : value;
+  visit(root);
   return { texts, urls };
 }
 
@@ -155,20 +159,46 @@ export default function openRouterWebSearch(pi: ExtensionAPI): void {
       }
 
       const headers = requestHeaders(auth.apiKey, auth.headers);
-      const results = await Promise.all(
+      const settled = await Promise.allSettled(
         queries.map((query) => runSearch(query, model.id, headers, maxResults, signal)),
       );
+      const successes: Array<{ query: string; answer: string; urls: string[] }> = [];
+      const failures: Array<{ query: string; error: string }> = [];
+      for (let index = 0; index < settled.length; index += 1) {
+        const outcome = settled[index];
+        if (outcome.status === "fulfilled") {
+          successes.push(outcome.value);
+        } else {
+          const message =
+            outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+          failures.push({ query: queries[index], error: message });
+        }
+      }
+      if (successes.length === 0) {
+        throw new Error(failures.map((item) => item.error).join("; "));
+      }
 
-      const allUrls = [...new Set(results.flatMap((result) => result.urls))];
-      const body = results.length === 1
-        ? results[0].answer
-        : results.map((result) => `## ${result.query}\n\n${result.answer}`).join("\n\n---\n\n");
+      const allUrls = [...new Set(successes.flatMap((result) => result.urls))];
+      const sections =
+        queries.length === 1
+          ? [successes[0].answer]
+          : [
+              ...successes.map((result) => `## ${result.query}\n\n${result.answer}`),
+              ...failures.map((item) => `## ${item.query}\n\nSearch failed: ${item.error}`),
+            ];
+      const body = sections.join("\n\n---\n\n");
       const sources = allUrls.length > 0
         ? `\n\nSources:\n${allUrls.map((url) => `- ${url}`).join("\n")}`
         : "";
       return {
         content: [{ type: "text", text: body + sources }],
-        details: { model: model.id, engine: "perplexity", queries, sources: allUrls },
+        details: {
+          model: model.id,
+          engine: "perplexity",
+          queries,
+          sources: allUrls,
+          ...(failures.length > 0 ? { failures } : {}),
+        },
       };
     },
   });

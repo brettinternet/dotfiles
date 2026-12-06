@@ -8,7 +8,7 @@ make ai                        # install/refresh; deselected tools are removed
 make uninstall-ai              # remove everything managed; local settings kept
 ```
 
-Selecting Pi installs the `dcg` destructive-command guard. Claude relies on `auto` permission mode and Codex on its sandbox; `make ai` removes their old dcg hooks.
+Selecting Pi installs the `dcg` destructive-command guard. Claude relies on `auto` permission mode and Codex on its sandbox.
 
 ## Layout
 

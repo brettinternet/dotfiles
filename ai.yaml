@@ -45,7 +45,7 @@
             trash "$destination"
           fi
         }
-        for name in pi codex; do
+        for name in pi claude codex; do
           link_shim "$name"
         done
       description: Link enabled AI tools to stable Mise shims
@@ -74,7 +74,7 @@
         mkdir -p "$HOME/.claude"
         target="$HOME/.claude/settings.json"
         if [ -L "$target" ]; then
-          rm "$target"
+          trash "$target"
         fi
         if [ -e "$target" ] && [ ! -f "$target" ]; then
           printf 'Claude settings target exists but is not a regular file: %s\n' "$target" >&2
@@ -108,10 +108,6 @@
           fi
         done
       description: Install Herdr agent integrations and select the Pi lifecycle provider
-      stdout: true
-      stderr: true
-    - command: ai/.bin/retire-dcg-hooks
-      description: Remove retired dcg hooks from Claude and Codex
       stdout: true
       stderr: true
     - command: ai/.bin/install-agent-commands
@@ -170,7 +166,9 @@
       glob: true
       path: ai/.bin/*
       exclude: [ai/.bin/__pycache__]
-    ~/.config/dcg/config.toml: ai/dcg/config.toml
+    ~/.config/dcg/config.toml:
+      path: ai/dcg/config.toml
+      if: ai/.bin/ai-tool-enabled pi
     # Claude
     ~/.claude/CLAUDE.md:
       path: ai/AGENTS.md

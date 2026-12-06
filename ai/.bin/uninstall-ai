@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -45,13 +46,24 @@ def remove_generated_file(path: Path, marker: str) -> None:
         trash_managed(path)
 
 
-def remove_profile(
+def pi_settings_managed(config: Path) -> bool:
+    if not config.is_file() or config.is_symlink():
+        return False
+    try:
+        data = json.loads(config.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    extensions = data.get("extensions") if isinstance(data, dict) else None
+    managed_guard = str(DOTFILES / "ai/pi/extensions/dcg-guard.ts")
+    return isinstance(extensions, list) and managed_guard in extensions
+
+
+def remove_pi_profile(
     config: Path,
     active: Path,
     profiles: Path,
     *,
-    marker: str | None = None,
-    proof: tuple[Path, Path] | None = None,
+    proof: tuple[Path, Path],
     extra: tuple[Path, ...] = (),
 ) -> None:
     active_managed = False
@@ -60,24 +72,15 @@ def remove_profile(
         active_managed = bool(
             name
             and name != "common"
-            and any(
-                (profiles / f"{name}{suffix}").is_file()
-                for suffix in (".json", ".jsonc", ".yml")
-            )
+            and (profiles / f"{name}.json").is_file()
         )
-    marker_matches = bool(
-        marker
-        and config.is_file()
-        and not config.is_symlink()
-        and config.read_text().startswith(marker)
-    )
     proof_matches = bool(
-        proof
-        and proof[0].is_file()
+        proof[0].is_file()
         and not proof[0].is_symlink()
         and proof[0].read_bytes() == proof[1].read_bytes()
     )
-    if not marker_matches and not proof_matches:
+    settings_matches = active_managed and pi_settings_managed(config)
+    if not proof_matches and not settings_matches:
         return
     for path in (config, *extra):
         if not path.is_symlink():
@@ -99,18 +102,19 @@ def main() -> int:
     run(str(DOTFILES / "ai/.bin/configure-ai-tools"))
     run(str(DOTFILES / "ai/.bin/install-agent-commands"))
     run(str(DOTFILES / "ai/.bin/install-agents"))
+    run(str(DOTFILES / "ai/.bin/install-mcp"), "--uninstall-pi")
 
     for source in (DOTFILES / "ai/.bin").iterdir():
         if source.is_file():
             remove_dotfiles_link(HOME / ".bin" / source.name)
 
     shim_dir = HOME / ".local/share/mise/shims"
-    for name in ("pi", "codex"):
+    for name in ("pi", "claude", "codex"):
         destination = HOME / ".local/bin" / name
         if destination.is_symlink() and destination.readlink() == shim_dir / name:
             trash_managed(destination)
 
-    remove_profile(
+    remove_pi_profile(
         HOME / ".pi/agent/settings.json",
         HOME / ".pi/agent/.active-profile",
         DOTFILES / "ai/pi/profiles",
@@ -123,15 +127,13 @@ def main() -> int:
             HOME / ".pi/agent/pi-title.jsonc",
             HOME / ".pi/agent/pi-progress.jsonc",
             HOME / ".pi/agent/web-search.json",
-            HOME / ".pi/web-search.json",
         ),
     )
-    run(str(DOTFILES / "ai/.bin/retire-dcg-hooks"))
 
     herdr = shutil.which("herdr")
     if herdr:
         for name in ("pi", "claude", "codex"):
-            run(herdr, "integration", "uninstall", name)
+            run(herdr, "integration", "uninstall", name, check=False)
 
     remove_generated_file(HOME / ".config/mise/conf.d/40-ai.toml", GENERATED_MARKER)
     remove_generated_file(HOME / ".local/state/dotfiles/ai-tools", GENERATED_MARKER)
