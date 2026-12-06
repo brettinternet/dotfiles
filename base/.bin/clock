@@ -1,26 +1,30 @@
-#!/bin/zsh
-
+#!/usr/bin/env sh
 # Forked: https://github.com/ohmyzsh/ohmyzsh/blob/master/plugins/emoji-clock/emoji-clock.plugin.zsh
-# Add 15 minutes to the current time and save the value as $MINUTES.
-MINUTES=$(( $(date '+%M') + 15 ))
-HOUR=$(( $(date '+%I') + $MINUTES / 60 ))
-# make sure minutes and hours don't exceed 60 nor 12 respectively
-MINUTES=$(( $MINUTES % 60 ));
-HOUR=$(( $HOUR % 12 ))
+set -eu
 
-case $HOUR in
-  0) CLOCK="🕛"; [ $MINUTES -ge 30 ] && CLOCK="🕧";;
-  1) CLOCK="🕐"; [ $MINUTES -ge 30 ] && CLOCK="🕜";;
-  2) CLOCK="🕑"; [ $MINUTES -ge 30 ] && CLOCK="🕝";;
-  3) CLOCK="🕒"; [ $MINUTES -ge 30 ] && CLOCK="🕞";;
-  4) CLOCK="🕓"; [ $MINUTES -ge 30 ] && CLOCK="🕟";;
-  5) CLOCK="🕔"; [ $MINUTES -ge 30 ] && CLOCK="🕠";;
-  6) CLOCK="🕕"; [ $MINUTES -ge 30 ] && CLOCK="🕡";;
-  7) CLOCK="🕖"; [ $MINUTES -ge 30 ] && CLOCK="🕢";;
-  8) CLOCK="🕗"; [ $MINUTES -ge 30 ] && CLOCK="🕣";;
-  9) CLOCK="🕘"; [ $MINUTES -ge 30 ] && CLOCK="🕤";;
-  10) CLOCK="🕙"; [ $MINUTES -ge 30 ] && CLOCK="🕥";;
-  11) CLOCK="🕚"; [ $MINUTES -ge 30 ] && CLOCK="🕦";;
-  *) CLOCK="⌛";;
+# Read hour and minute together to avoid a minute-boundary race and strip
+# leading zeros so POSIX arithmetic never treats 08/09 as octal.
+IFS=' ' read -r raw_hour raw_minutes <<EOF
+$(date '+%I %M')
+EOF
+
+minutes=$(( ${raw_minutes#0} + 15 ))
+hour=$(( (${raw_hour#0} + minutes / 60) % 12 ))
+minutes=$(( minutes % 60 ))
+
+case "$hour" in
+  0)  clock="🕛"; [ "$minutes" -ge 30 ] && clock="🕧" ;;
+  1)  clock="🕐"; [ "$minutes" -ge 30 ] && clock="🕜" ;;
+  2)  clock="🕑"; [ "$minutes" -ge 30 ] && clock="🕝" ;;
+  3)  clock="🕒"; [ "$minutes" -ge 30 ] && clock="🕞" ;;
+  4)  clock="🕓"; [ "$minutes" -ge 30 ] && clock="🕟" ;;
+  5)  clock="🕔"; [ "$minutes" -ge 30 ] && clock="🕠" ;;
+  6)  clock="🕕"; [ "$minutes" -ge 30 ] && clock="🕡" ;;
+  7)  clock="🕖"; [ "$minutes" -ge 30 ] && clock="🕢" ;;
+  8)  clock="🕗"; [ "$minutes" -ge 30 ] && clock="🕣" ;;
+  9)  clock="🕘"; [ "$minutes" -ge 30 ] && clock="🕤" ;;
+  10) clock="🕙"; [ "$minutes" -ge 30 ] && clock="🕥" ;;
+  11) clock="🕚"; [ "$minutes" -ge 30 ] && clock="🕦" ;;
+  *)  clock="⌛" ;;
 esac
-echo $CLOCK
+printf '%s\n' "$clock"

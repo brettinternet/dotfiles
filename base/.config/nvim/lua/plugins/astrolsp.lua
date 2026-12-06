@@ -11,6 +11,29 @@
 --- `exepath "tsserver"`: several packages ship a `tsserver` shim, and $PATH
 --- order used to resolve to vscode-langservers-extracted's bundled TypeScript
 --- 4.9.5, silently pinning every project to it.
+---@param path string
+---@return number[]
+local function mise_version_parts(path)
+  local version = path:match "/npm%-typescript/([^/]+)/" or ""
+  local parts = {}
+  for number in version:gmatch "%d+" do
+    parts[#parts + 1] = tonumber(number)
+  end
+  return parts
+end
+
+---@param a string
+---@param b string
+---@return boolean
+local function version_less(a, b)
+  local left, right = mise_version_parts(a), mise_version_parts(b)
+  for index = 1, math.max(#left, #right) do
+    local l, r = left[index] or 0, right[index] or 0
+    if l ~= r then return l < r end
+  end
+  return a < b
+end
+
 ---@return string? path absolute path to tsserver.js, or nil when unavailable
 local function tsserver_fallback()
   -- NOTE: only `~` is expanded here. Passing the whole pattern through
@@ -21,8 +44,8 @@ local function tsserver_fallback()
     false,
     true
   )
-  -- Prefer the highest version so a pinned 5.x wins over any stale install.
-  table.sort(candidates)
+  -- Prefer the highest semantic version so 5.10.x wins over 5.9.x.
+  table.sort(candidates, version_less)
   for i = #candidates, 1, -1 do
     if vim.uv.fs_stat(candidates[i]) then return candidates[i] end
   end
@@ -44,6 +67,7 @@ return {
       "ruff",
       "marksman",
       "lua_ls",
+      "taplo",
     })
 
     -- `fallbackPath`, not `path`: `path` overrides the workspace's own

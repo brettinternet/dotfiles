@@ -2,21 +2,23 @@ use std/util "path add"
 
 $env.SHELL = $nu.current-exe
 
-path add ($env.HOME | path join ".bin")
-path add "/opt/bin"
-path add ($env.HOME | path join ".npm-global/bin")
-path add ($env.HOME | path join ".local/bin")
-path add ($env.HOME | path join ".local/share/mise/shims")
-path add ($env.HOME | path join ".go/bin")
-path add ($env.HOME | path join ".cargo/bin")
 path add ($env.HOME | path join ".config/emacs/bin")
+path add "/opt/bin"
+path add ($env.HOME | path join ".cargo/bin")
+path add ($env.HOME | path join ".go/bin")
+path add ($env.HOME | path join ".local/share/mise/shims")
+path add ($env.HOME | path join ".local/bin")
+path add ($env.HOME | path join ".npm-global/bin")
 path add ($env.HOME | path join ".bun/bin")
+path add ($env.HOME | path join ".bin")
 
 $env.GOPATH = ($env.HOME | path join ".go")
 
 let context_editor = ($env.HOME | path join ".bin/context-editor")
 $env.VISUAL = if ($context_editor | path exists) {
     $context_editor
+} else if not (which nvim | is-empty) {
+    "nvim"
 } else {
     "vim"
 }
@@ -24,7 +26,7 @@ $env.EDITOR = $env.VISUAL
 $env.SYSTEMD_EDITOR = $env.EDITOR
 $env.config.buffer_editor = $env.VISUAL
 
-if $env.DISPLAY? == null {
+if $env.DISPLAY? == null and $env.WAYLAND_DISPLAY? == null and $nu.os-info.name != "macos" and not (which w3m | is-empty) {
     $env.BROWSER = "w3m"
 }
 
@@ -42,7 +44,12 @@ if ($dircolors | path exists) and not (which dircolors | is-empty) {
         }
     }
 } else if not (which eza | is-empty) {
-    $env.LS_COLORS = $"($env.LS_COLORS? | default ''):ow=01;31:tw=01;33"
+    let existing = ($env.LS_COLORS? | default "")
+    $env.LS_COLORS = if ($existing | is-empty) {
+        "ow=01;31:tw=01;33"
+    } else {
+        $"($existing):ow=01;31:tw=01;33"
+    }
 } else if $nu.os-info.name == "macos" {
     $env.LSCOLORS = "exfxcxdxbxegedabagxxxx"
 }
@@ -77,5 +84,3 @@ if $nu.os-info.name == "macos" {
         path add "/opt/google-cloud-sdk/bin"
     }
 }
-
-try { ulimit -n 4096 }

@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from contextlib import contextmanager
+from pathlib import Path
+
 
 class HerdrError(RuntimeError):
     def __init__(self, message: str, code: str | None = None, detail: str = ""):
@@ -23,7 +24,9 @@ def herdr_client(args: argparse.Namespace):
 
     def h(*command: str) -> dict:
         # Never echo argv or Herdr diagnostics: they can contain --env secrets.
-        result = subprocess.run([*prefix, *command], capture_output=True, text=True)
+        result = subprocess.run(
+            [*prefix, *command], check=False, capture_output=True, text=True
+        )
         if result.returncode:
             code, detail = None, ""
             try:

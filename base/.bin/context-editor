@@ -159,10 +159,48 @@ run_child() {
   exit "$status"
 }
 
+herdr_pane_closed() {
+  local pane_id=$1 stderr
+  stderr="$(herdr pane get "$pane_id" 2>&1 >/dev/null)" && return 1
+  jq -e '.error.code == "pane_not_found"' <<<"$stderr" >/dev/null 2>&1
+}
+
+tmux_pane_closed() {
+  local pane_id=$1 current
+  current="$(tmux display-message -p -t "$pane_id" '#{pane_id}' 2>/dev/null)" || return 0
+  [[ "$current" != "$pane_id" ]]
+}
+
+ghostty_terminal_closed() {
+  local terminal_id=$1 state
+  state="$(osascript - "$terminal_id" 2>/dev/null <<'APPLESCRIPT'
+on run argv
+  set terminalId to item 1 of argv
+  tell application "Ghostty"
+    if (count of (terminals whose id is terminalId)) > 0 then
+      return "alive"
+    else
+      return "closed"
+    end if
+  end tell
+end run
+APPLESCRIPT
+  )" || return 1
+  [[ "$state" == "closed" ]]
+}
+
 wait_for_child() {
-  local completion_file=$1 status
+  local completion_file=$1 closed_check=${2:-} closed_target=${3:-} status ticks=0
   while [[ ! -s "$completion_file" ]]; do
     sleep 0.1
+    ticks=$((ticks + 1))
+    if [[ -n "$closed_check" && $((ticks % 5)) -eq 0 ]]; then
+      if "$closed_check" "$closed_target"; then
+        [[ ! -s "$completion_file" ]] || break
+        printf 'context-editor: editor closed before exiting cleanly\n' >&2
+        return 1
+      fi
+    fi
   done
   IFS= read -r status <"$completion_file"
   [[ "$status" =~ ^[0-9]+$ ]] || status=1
@@ -223,7 +261,7 @@ run_herdr() {
 
   child_command="$(shell_join "$self" --child "$file" "$completion_file" "$nvim")"
   herdr pane run "$pane_id" "$child_command" >/dev/null || die "could not start Neovim in Herdr pane $pane_id"
-  wait_for_child "$completion_file" || status=$?
+  wait_for_child "$completion_file" herdr_pane_closed "$pane_id" || status=$?
   cleanup_herdr
   trap - EXIT HUP INT TERM
   return "$status"
@@ -260,7 +298,7 @@ run_tmux() {
   child_command="$(shell_join "$self" --child "$file" "$completion_file" "$nvim")"
   pane_id="$(tmux split-window -h -t "$TMUX_PANE" -P -F '#{pane_id}' -c "$PWD" "$child_command")" ||
     die "could not split current tmux pane"
-  wait_for_child "$completion_file" || status=$?
+  wait_for_child "$completion_file" tmux_pane_closed "$pane_id" || status=$?
   cleanup_tmux
   trap - EXIT HUP INT TERM
   return "$status"
@@ -332,7 +370,7 @@ APPLESCRIPT
   )" || die "could not open Ghostty editor window"
   [[ -n "$terminal_id" ]] || die "Ghostty did not return the created terminal"
 
-  wait_for_child "$completion_file" || status=$?
+  wait_for_child "$completion_file" ghostty_terminal_closed "$terminal_id" || status=$?
   cleanup_ghostty
   trap - EXIT HUP INT TERM
   return "$status"
@@ -376,7 +414,7 @@ done
 [[ $# -eq 1 ]] || die "expected one file; run context-editor --help for usage"
 file=$1
 [[ -e "$file" ]] || die "file does not exist: $file"
-self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+self="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")"
 
 [[ "$mode" != "auto" ]] || mode="$(resolve_auto_mode)"
 [[ "$mode" != "ask" ]] || mode="$(choose_mode)"

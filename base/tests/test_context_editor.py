@@ -144,7 +144,16 @@ case "$1:$2" in
     printf '%s\\n' '{"result":{"tab":{"tab_id":"w1:t2"},"root_pane":{"pane_id":"w1:p3"}}}'
     ;;
   pane:run)
-    PATH=/usr/bin:/bin /bin/bash -c "$4" >/dev/null 2>&1 &
+    if [[ -z "${HERDR_TEST_SKIP_RUN:-}" ]]; then
+      PATH=/usr/bin:/bin /bin/bash -c "$4" >/dev/null 2>&1 &
+    fi
+    ;;
+  pane:get)
+    if [[ -n "${HERDR_TEST_PANE_CLOSED:-}" ]]; then
+      printf '%s\\n' '{"error":{"code":"pane_not_found","message":"pane closed"}}' >&2
+      exit 1
+    fi
+    printf '%s\\n' '{"result":{"pane":{"pane_id":"w1:p2"}}}'
     ;;
   pane:close|tab:close)
     ;;
@@ -163,11 +172,20 @@ set -eu
 printf 'tmux:%s\\n' "$*" >>"$CONTEXT_EDITOR_TEST_LOG"
 case "$1" in
   display-message)
-    printf '%s\\n' "$TMUX_PANE"
+    target="$TMUX_PANE"
+    if [[ "${2:-}" == "-p" && "${3:-}" == "-t" && -n "${4:-}" ]]; then
+      target="$4"
+    fi
+    if [[ -n "${TMUX_TEST_PANE_CLOSED:-}" && "$target" == "%2" ]]; then
+      exit 1
+    fi
+    printf '%s\\n' "$target"
     ;;
   split-window)
-    child_command="${!#}"
-    /bin/bash -c "$child_command" >/dev/null 2>&1 &
+    if [[ -z "${TMUX_TEST_SKIP_RUN:-}" ]]; then
+      child_command="${!#}"
+      /bin/bash -c "$child_command" >/dev/null 2>&1 &
+    fi
     printf '%%2\\n'
     ;;
   kill-pane)
@@ -737,6 +755,58 @@ printf 'terminal-1\n'
         self.assertEqual(1, completed.returncode)
         self.assertIn("--no-wait cannot be used with foreground terminal mode", completed.stderr)
         self.assertEqual([], self.calls())
+
+    def test_herdr_wait_exits_when_pane_closes_without_completion(self) -> None:
+        self.install_herdr()
+
+        completed = self.run_editor(
+            "herdr-pane",
+            expected_code=1,
+            HERDR_ENV="1",
+            HERDR_PANE_ID="w1:p1",
+            HERDR_TEST_SKIP_RUN="1",
+            HERDR_TEST_PANE_CLOSED="1",
+        )
+
+        self.assertIn("editor closed before exiting cleanly", completed.stderr)
+
+    def test_tmux_wait_exits_when_pane_closes_without_completion(self) -> None:
+        self.install_tmux()
+
+        completed = self.run_editor(
+            "tmux-pane",
+            expected_code=1,
+            TMUX="/tmp/tmux/default,1,0",
+            TMUX_PANE="%1",
+            TMUX_TEST_SKIP_RUN="1",
+            TMUX_TEST_PANE_CLOSED="1",
+        )
+
+        self.assertIn("editor closed before exiting cleanly", completed.stderr)
+
+    def test_ghostty_wait_exits_when_window_closes_without_completion(self) -> None:
+        ghostty = self.root / "Ghostty.app"
+        ghostty.mkdir()
+        self.write_command("uname", "#!/bin/sh\nprintf 'Darwin\\n'\n")
+        self.write_command(
+            "osascript",
+            """#!/bin/sh
+printf 'osascript:%s\n' "$*" >>"$CONTEXT_EDITOR_TEST_LOG"
+if [ "$#" -eq 6 ]; then
+  printf 'terminal-1\n'
+else
+  printf 'closed\n'
+fi
+""",
+        )
+
+        completed = self.run_editor(
+            "ghostty",
+            expected_code=1,
+            CONTEXT_EDITOR_GHOSTTY_APP=str(ghostty),
+        )
+
+        self.assertIn("editor closed before exiting cleanly", completed.stderr)
 
 
 if __name__ == "__main__":

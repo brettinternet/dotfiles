@@ -1,10 +1,9 @@
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-
+from pathlib import Path
 
 SCRIPT = Path(__file__).parents[1] / ".bin" / "herdr-focus-last-tab"
 
@@ -27,6 +26,7 @@ class LastTabTests(unittest.TestCase):
             focus = root / "focus"
             result = subprocess.run(
                 [str(SCRIPT)],
+                check=False,
                 env={
                     **os.environ,
                     "HERDR_BIN_PATH": str(mock),

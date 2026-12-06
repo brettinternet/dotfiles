@@ -13,7 +13,7 @@ function work_in_progress {
 
 # Source: https://github.com/ohmyzsh/ohmyzsh/blob/4e45e12dc355e3ba34e7e40ce4936fb222f0155c/plugins/git/git.plugin.zsh#L257
 alias gwip='git add -A; git rm $(git ls-files --deleted) 2> /dev/null; git commit --no-verify --no-gpg-sign -m "--wip-- [skipci]"'
-alias gunwip='git log -n 1 | grep -q -c "\-\-wip\-\-" && git reset HEAD~1'
+alias gunwip='git log -n 1 --format=%s | grep -q -- "--wip--" && git reset HEAD~1'
 
 function git_pickaxe { # 1 - search string value
   if [ $# -eq 0 ]; then
@@ -43,16 +43,16 @@ function git_current_branch {
 
 # https://stackoverflow.com/a/4822516
 # Exclude certain files not gitignored - https://stackoverflow.com/a/53083343
-function gloc { # 1 - additional filter patterns
-  git ls-files -- ':!:*lock.json' "$1" | xargs cat | wc -l
+function gloc { # additional filter patterns
+  git ls-files -z -- ':!:*lock.json' "$@" | xargs -0 cat | wc -l
 }
 
 alias guc='git pull origin "$(git_current_branch)"'
 alias gpc='git push origin "$(git_current_branch)"'
 alias gpcf='git push --force-with-lease --no-verify origin "$(git_current_branch)"'
 
-alias gbsuc='git branch --set-upstream-to=origin/$(git_current_branch)'
-alias gpsuc='git push --set-upstream origin $(git_current_branch)'
+alias gbsuc='git branch --set-upstream-to="origin/$(git_current_branch)"'
+alias gpsuc='git push --set-upstream origin "$(git_current_branch)"'
 
 alias grbo='git rebase'
 function grbos {
@@ -109,4 +109,4 @@ alias gu='git pull'
 alias guom='git pull origin main'
 alias gpom='git push origin main'
 alias gmom='git merge --ff-only origin/main'
-alias gwch='git whatchanged -p --abbrev-commit --pretty=medium'
+alias gwch='git log --raw -p --abbrev-commit --pretty=medium'

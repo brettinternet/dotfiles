@@ -158,7 +158,7 @@
         fi
       description: Install missing Zinit plugins
     # Allow direnv access to ~/.envrc
-    - ['[ -f "$HOME/.zinit/plugins/direnv---direnv/direnv" ] && direnv allow "$HOME" || true']
+    - ['command -v direnv >/dev/null 2>&1 && direnv allow "$HOME" || true']
     - ['[ -f "$HOME/.zinit/plugins/mise/mise" ] && chmod u+x "$HOME/.zinit/plugins/mise/mise" || true']
     - command: |
         set -eu

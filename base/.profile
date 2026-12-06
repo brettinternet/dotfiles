@@ -10,8 +10,48 @@ if [ -f "$profile_workspace_only_env" ]; then
   . "$profile_workspace_only_env"
 fi
 
-# Personal binaries
-export PATH="$HOME/.bin:/opt/bin:$PATH"
+# Set custom gopath because I prefer it to be a hidden folder
+export GOPATH="$HOME/.go"
+
+profile_rust_env_file="$HOME/.cargo/env"
+if [ -f "$profile_rust_env_file" ]; then
+  # shellcheck source=/dev/null
+  . "$profile_rust_env_file"
+fi
+
+_profile_prepend_path() {
+  if [ -n "$1" ]; then
+    case ":$PATH:" in
+      *":$1:"*) ;;
+      *) PATH="$1:$PATH" ;;
+    esac
+  fi
+}
+
+_profile_append_path() {
+  if [ -n "$1" ]; then
+    case ":$PATH:" in
+      *":$1:"*) ;;
+      *) PATH="$PATH:$1" ;;
+    esac
+  fi
+}
+
+# Prepend in reverse priority order so personal binaries (~/.bin) win.
+# Global NPM packages: https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally
+_profile_prepend_path "/opt/bin"
+_profile_prepend_path "$HOME/.cargo/bin"
+_profile_prepend_path "$GOPATH/bin"
+if [ -d "$HOME/.local/share/mise/shims" ]; then
+  _profile_prepend_path "$HOME/.local/share/mise/shims"
+fi
+_profile_prepend_path "$HOME/.local/bin"
+_profile_prepend_path "$HOME/.npm-global/bin"
+_profile_prepend_path "$HOME/.bun/bin"
+_profile_prepend_path "$HOME/.bin"
+_profile_append_path "$HOME/.config/emacs/bin"
+export PATH
+unset -f _profile_prepend_path _profile_append_path
 
 # Prefer the context-aware launcher, then Neovim. Vim is the fallback for
 # machines where Neovim is not available yet.
@@ -34,19 +74,13 @@ vim() {
 }
 
 # https://wiki.archlinux.org/index.php/Environment_variables#Default_programs
-if [ -z "$DISPLAY" ]; then
+if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(uname)" != "Darwin" ] && command -v w3m >/dev/null 2>&1; then
   export BROWSER=w3m
 fi
 
 # If we haven't set the shell yet, use bash
 if [ -z "$SHELL" ]; then
   export SHELL=/bin/bash
-fi
-
-profile_rust_env_file="$HOME/.cargo/env"
-if [ -f "$profile_rust_env_file" ]; then
-  # shellcheck source=/dev/null
-  . "$profile_rust_env_file"
 fi
 
 if [ -f /usr/bin/virtualenvwrapper_lazy.sh ]; then
@@ -61,21 +95,12 @@ elif [ -f /opt/homebrew/bin/virtualenvwrapper_lazy.sh ]; then
   . /opt/homebrew/bin/virtualenvwrapper_lazy.sh
 fi
 
-# global NPM packages: https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally
-# Set custom gopath because I prefer it to be a hidden folder
-export GOPATH="$HOME/.go"
-export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$GOPATH/bin:$HOME/.cargo/bin:$PATH:$HOME/.config/emacs/bin"
-export PATH="$HOME/.bun/bin:$PATH"
-
-# Don't timeout in terminal multiplexers
-if [ "${TERM#screen}" = "$TERM" ] && [ -z "$TMUX" ] && [ -z "${HERDR_ENV:-}" ] && [ -z "$DISPLAY" ] && [ "$(uname)" != "Darwin" ]; then
+# Don't timeout in terminal multiplexers or graphical sessions
+if [ "${TERM#screen}" = "$TERM" ] && [ -z "${TMUX:-}" ] && [ -z "${HERDR_ENV:-}" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(uname)" != "Darwin" ]; then
   # Automatically logout inactive consoles after 10 min: https://wiki.archlinux.org/index.php/Security#Automatic_logout
-  # Applies to SSH sessions as well, but unintended for terminal emulation where $DISPLAY is set
+  # Applies to SSH sessions as well, but unintended for terminal emulation where DISPLAY/WAYLAND_DISPLAY is set
   profile_ten_minutes="$((60 * 10))"
   export TMOUT="$profile_ten_minutes"
-  case "$(/usr/bin/tty)" in
-    /dev/tty[0-9]*) export TMOUT="$profile_ten_minutes" ;;
-  esac
 else
   unset TMOUT
 fi
