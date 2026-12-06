@@ -1,6 +1,6 @@
 ---
 description: Supervise parallel Herdr agents implementing backlog items in worktrees
-argument-hint: '[backlog-source|remote-ref]... [item selectors] [--parallel N] [--delivery auto|merge|pr|branch] [--tab-group auto|item|shared] [--kind auto|pi|claude|codex]'
+argument-hint: '[backlog-source|remote-ref]... [item selectors] [--parallel N] [--delivery auto|merge|pr|branch] [--tab-group auto|item|shared] [--kind auto|pi|claude|codex] [--watch]'
 ---
 
 Orchestrate parallel coding agents in Herdr to work through `$ARGUMENTS`, confining each worker's context to one item in its own Git worktree while you own scheduling, supervision, integration, and cleanup.
@@ -11,7 +11,7 @@ Verify you are inside Herdr (`test "${HERDR_ENV:-}" = 1`). If not, stop and say 
 
 Parse `$ARGUMENTS` using `backlog-source-workflow`:
 - **Sources and selectors:** accept one or more backlog sources (preserving explicit source priority order), `bl --workspace NAME`, loose Markdown, GitHub Issues, or Linear, plus optional item selectors. When explicit item IDs are supplied, work only those items; respect `blocked_by` edges among them, and stop or ask if a selected item depends on an incomplete item outside the explicit list rather than silently expanding scope. Without item selectors, work through all open eligible items.
-- **Options:** `--parallel N` (default `3`), `--delivery auto|merge|pr|branch` (default `auto`), `--tab-group auto|item|shared` (default `auto`), `--kind auto|pi|claude|codex` (default `auto`).
+- **Options:** `--parallel N` (default `3`), `--delivery auto|merge|pr|branch` (default `auto`), `--tab-group auto|item|shared` (default `auto`), `--kind auto|pi|claude|codex` (default `auto`), `--watch` (keep waiting for newly added or externally unblocked items once the current queue drains).
 
 Before spawning anything, reconcile existing state: check `~/.local/state/backlog-supervise.json` (if present), `agent --list`, `mise exec worktrunk -- wt list --format=json`, and active claims (`bl ls 'is:claimed' --json` or provider equivalent). Adopt any live workers and verified worktrees from an earlier or compacted pass rather than spawning duplicates.
 
@@ -25,29 +25,26 @@ Resolve delivery per target repository before dispatching workers:
 
 ## Dispatch and Layout
 
-Read the full dependency graph (`bl next -n 0 --explain --json` for `bl` sources; provider graph otherwise) and dynamically fill up to `--parallel N` slots as workers finish—do not wait for full wave barriers. Prefer ready unclaimed items that unblock downstream work and touch disjoint file areas (`files`, paths, labels) relative to active workers.
+Read the full dependency graph (`bl next -n 0 --json` for `bl` sources, adding `--explain` when per-item exclusion reasons are needed; provider graph otherwise) and dynamically fill up to `--parallel N` slots as workers finish—do not wait for full wave barriers. Use `data.summary` (`readyUnclaimed`, `activeClaims`, `blockedByInFlight`, `blockedExternally`) to distinguish in-flight work from settled/blocked states, and under `--workspace NAME` read `data.projects[].root` to locate each local repo's primary checkout. Prefer ready unclaimed items that unblock downstream work and touch disjoint file areas (`files`, paths, labels) relative to active workers.
 
 For each item to dispatch:
 1. **Create worktree:** from the item's primary repo checkout (`worktree-lifecycle`), run `mise exec worktrunk -- wt switch --create <branch> --base <base> --no-cd --format=json`. Name `<branch>` `<id-lower>-<short-slug>` (e.g. `bl-42-add-wait`) so `bl changes`, `.`, and `bl handoff` auto-link it.
-2. **Claim under a distinct worker session:** mint a unique session ID per worker (e.g. `sup-<run>-<id-lower>`). Never reuse one session across concurrent `bl` items (`bl next --claim` resumes a held claim first). Acquire and start before launch (`bl claim <ID> --session <S_w> --json` then `bl start <ID> --session <S_w> --json`, or provider/Worklease equivalent).
+2. **Claim under a distinct worker session:** mint a unique staging session ID per worker (e.g. `sup-<run>-<id-lower>`). Never reuse one session across concurrent `bl` items (`bl next --claim` resumes a held claim first). Acquire and start before launch (`bl claim <ID> --session <S_stage> --json` then `bl start <ID> --session <S_stage> --json`, or provider/Worklease equivalent).
 3. **Place in your Herdr workspace:** always omit `-w` so tabs stay in `$HERDR_WORKSPACE_ID`:
    - `--tab-group auto`: if another active worker in the same repo shares the item's `parent` epic or `milestone` and that group tab has fewer than 2 panes, pass `-t <group-label> --reuse-tab`; otherwise give it its own tab `-t <id-lower>`.
    - `--tab-group item`: always `-t <id-lower>`.
    - `--tab-group shared`: `-t supervise --reuse-tab`.
-4. **Launch matching agent:** run:
-   ```sh
-   agent <id-lower> -k <kind> -t <tab> [--reuse-tab] \
-     -T "<ID>: <short title>" -C <worktree> \
-     -e BL_SESSION=<S_w> -e WORKLEASE_SESSION_ID=<S_w> \
-     -p '<prompt>'
-   ```
-   `-k auto` matches your current harness and adapts a leading `/skill:backlog-implement` to `/backlog-implement` (Claude) or `$backlog-implement` (Codex). The prompt must invoke `/skill:backlog-implement <source> <ID>` and state the supervised boundary: the item is already claimed under `$BL_SESSION` in `<worktree>` on `<branch>`; stay inside `<worktree>`; verify every acceptance criterion with `--evidence`, run focused checks and one review pass, commit clean changes on `<branch>`, and record a `bl handoff` (or provider progress note) with commits, verification, and readiness or exact blocker; do **not** run `wt merge`, `wt remove`, `git push`, `gh pr create`, `herdr pane close`, `bl done`, or `bl release`—stop cleanly so the supervisor integrates and cleans up.
+4. **Launch matching agent and bind session:**
+   - Start the worker in `<worktree>` with `agent <id-lower> -k <kind> -t <tab> [--reuse-tab] -T "<ID>: <short title>" -C <worktree>` (omit `-e BL_SESSION` when transferring so the pane does not keep a stale staging env var).
+   - If the `agent start` JSON reports a real harness session ID in `.result.agent.agent_session` (`value` when `kind == "id"`, or the UUID after `_` in the `.jsonl` stem for Pi `kind == "path"`), transfer the claim via `bl transfer <ID> --session <S_stage> --to-session <S_real> --to-agent <kind> --json` so the claim unifies with `bl handoff`, `bl history`, and `bl resume`, and set `S_w = S_real`. Otherwise keep `S_w = S_stage` (or launch directly with `-e BL_SESSION=<S_stage> -e WORKLEASE_SESSION_ID=<S_stage> -p '<prompt>'`).
+   - Submit the prompt via `herdr agent prompt <live-name> '<prompt>' --wait --until working --until blocked` (or `agent ... -p '<prompt>'`, which auto-adapts `/skill:` for Pi/Claude/Codex; if calling `herdr agent prompt` directly, use `/skill:backlog-implement` for Pi, `/backlog-implement` for Claude, and `$backlog-implement` for Codex).
+   - The prompt must invoke `backlog-implement <source> <ID>` and state the supervised boundary: the item is already claimed under `--session <S_w>` in `<worktree>` on `<branch>`; stay inside `<worktree>`; verify every acceptance criterion with `--evidence`, run focused checks and one review pass, commit clean changes on `<branch>`, and record a `bl handoff` (using `--session <S_w>`) or provider progress note with commits, verification, and readiness or exact blocker; do **not** run `wt merge`, `wt remove`, `git push`, `gh pr create`, `herdr pane close`, `bl done`, or `bl release`—stop cleanly so the supervisor integrates and cleans up.
 5. **Persist worker state:** record `{item, source, repo, branch, worktree, live_name, pane_id, tab, session, started_at, last_activity_at, nudges}` in `~/.local/state/backlog-supervise.json`.
 
 ## Supervision Loop
 
 While any worker is active:
-1. **Renew leases** before half TTL (roughly every 4–5 minutes): run `bl heartbeat --session <S_w> --json` (or provider heartbeat) for each active worker.
+1. **Renew leases** before half TTL (roughly every 4–5 minutes): batch all active workers per `bl` repo in one call (`bl heartbeat --session <S_1> --session <S_2> ... --json`) and inspect `data.outcomes` (or run provider heartbeats for non-`bl` sources).
 2. **Wait across all active unfocused workers in one call:** run `agent --wait-any <live-names...> --timeout 4m`. When a timeout returns with no transitions, renew heartbeats, check for stalled workers, and fill any open slots with newly eligible work.
 3. **Handle every matched worker:**
    - **User focused (`focused: true`):** the user took over the pane; do not send prompts/keys or close it until unfocused and settled.
@@ -81,4 +78,8 @@ Deliver ready workers **one at a time per repository** from the surviving primar
 
 ## Finish
 
-Stop when all targeted or open eligible items are delivered, blocked on genuine external/human blockers, or escalated (and no workers remain). Prune completed entries from `~/.local/state/backlog-supervise.json` and print a compact summary table: Item, Source, Delivery (landed commit / PR URL / branch), Outcome (`done` / `pr-open` / `blocked` / `escalated`), and any retained worktrees or panes with reasons.
+When 0 workers are active for a `bl` source:
+- Without `--watch`: run `bl next -n 0 --wait --exit-when-settled --timeout 5m --json` when external `activeClaims > 0` may unblock remaining items; once `reason` is `empty` or `all-blocked` (or no eligible targeted items remain), finish.
+- With `--watch`: wait for newly added or externally unblocked items via `bl next -n 0 --wait --timeout 15m --json` and dispatch as they appear until interrupted.
+
+Stop when all targeted or open eligible items are delivered, blocked on genuine external/human blockers, or escalated (and no workers remain, unless `--watch` is active). Prune completed entries from `~/.local/state/backlog-supervise.json` and print a compact summary table: Item, Source, Delivery (landed commit / PR URL / branch), Outcome (`done` / `pr-open` / `blocked` / `escalated`), and any retained worktrees or panes with reasons.

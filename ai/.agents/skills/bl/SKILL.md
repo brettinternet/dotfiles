@@ -18,9 +18,10 @@ Use `backlog-source-workflow` for source selection, dependencies, refinement, an
 
 With `coordination` in `backlog.yaml` or `backlog.local.yaml`, `bl` owns Worklease claims; never call `worklease` directly for a `bl` item or derive alternate resource keys. A status change is never a claim on its own.
 
-- Select one stable session per loop using the `worklease` skill's session rules, and pass it with `--session` on every claim-affecting call (`next --claim`, `claim`, `heartbeat`, `start`, `set status=`, `done`, `release`). Never switch sessions to get past an uncertain or held claim.
-- Select and claim new work with `bl next --claim --start --session S --json`; claim an explicitly assigned item with `bl claim ID --session S`. Plain `bl next` is read-only. On empty results, read `--explain` reasons instead of guessing readiness.
-- Heartbeat before half the TTL, including during long work.
+- Select one stable session per loop using the `worklease` skill's session rules, and pass it with `--session` on every claim-affecting call (`next --claim`, `claim`, `transfer`, `heartbeat`, `start`, `set status=`, `done`, `release`). Never switch sessions to get past an uncertain or held claim.
+- Select and claim new work with `bl next --claim --start --session S --json`; claim an explicitly assigned item with `bl claim ID --session S`. Plain `bl next` is read-only and returns a `summary` (`readyUnclaimed`, `activeClaims`, `blockedByInFlight`, `blockedExternally`). Add `--wait [--timeout D] [--exit-when-settled]` to block until a ready item appears or the backlog settles; on empty results, inspect `summary` and `--explain` reasons instead of guessing readiness.
+- Transfer a held claim from a supervisor or staging session to a worker's real harness session ID with `bl transfer ID --to-session DEST [--to-agent AGENT] --session SRC --json`.
+- Heartbeat before half the TTL, including during long work (`bl heartbeat --session S -- CMD` renews while `CMD` runs; repeat `--session` without `-- CMD` to batch renewals across multiple worker sessions).
 - `bl done` writes, then releases. To stop incomplete, persist progress and blockers, then `bl release ID --session S`. Inspect both `transition.status` and `transition.claim` on every status write.
 - Under a verified `worklease run` (`WORKLEASE_RUN_ID` set), follow the `worklease` skill's supervised-run rules: do not claim, heartbeat, or release, and write `$WORKLEASE_RUN_RESULT` before exiting.
 
