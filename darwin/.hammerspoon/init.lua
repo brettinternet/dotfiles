@@ -26,12 +26,17 @@ prefix:bind("", "escape", function()
   prefix:exit()
 end)
 
+local commandModeAlert = nil
+
 function prefix:entered()
   commandModeAlert = hs.alert.show("Command mode", true)
 end
 
 function prefix:exited()
-  hs.alert.closeSpecific(commandModeAlert)
+  if commandModeAlert then
+    hs.alert.closeSpecific(commandModeAlert)
+    commandModeAlert = nil
+  end
 end
 
 local function prefixFn(fn)
@@ -118,7 +123,7 @@ local lastApp = nil
 function getLaunchFocusOrHideAndSwitchBackFn(bundleid, kill)
   kill = kill or false
   return function()
-    currentApp = hs.application.frontmostApplication()
+    local currentApp = hs.application.frontmostApplication()
     if currentApp and (currentApp:bundleID() == bundleid) and not currentApp:isHidden() then
       if kill then
         currentApp:kill()
@@ -134,12 +139,12 @@ function getLaunchFocusOrHideAndSwitchBackFn(bundleid, kill)
     end
 
     -- Center mouse on Window after focus or switch occurs
-    currentWindow = hs.window.focusedWindow()
+    local currentWindow = hs.window.focusedWindow()
     if currentWindow then
-      currentFrame = currentWindow:frame()
-      cfx = currentFrame.x + (currentFrame.w / 2)
-      cfy = currentFrame.y + (currentFrame.h / 2)
-      cfp = hs.geometry.point(cfx, cfy)
+      local currentFrame = currentWindow:frame()
+      local cfx = currentFrame.x + (currentFrame.w / 2)
+      local cfy = currentFrame.y + (currentFrame.h / 2)
+      local cfp = hs.geometry.point(cfx, cfy)
       hs.mouse.absolutePosition(cfp)
     end
   end
@@ -221,16 +226,24 @@ prefix:bind(
   "cmd",
   "B",
   prefixFn(function()
-    hs.pasteboard.setContents(hs.application.frontmostApplication():bundleID())
-    hs.alert.show("BundleID Copied")
+    local app = hs.application.frontmostApplication()
+    local bundleID = app and app:bundleID()
+    if bundleID then
+      hs.pasteboard.setContents(bundleID)
+      hs.alert.show("BundleID Copied")
+    end
   end)
 )
 prefix:bind(
   "cmd",
   "D",
   prefixFn(function()
-    hs.pasteboard.setContents(hs.application.frontmostApplication():title())
-    hs.alert.show("Title Copied")
+    local app = hs.application.frontmostApplication()
+    local title = app and app:title()
+    if title then
+      hs.pasteboard.setContents(title)
+      hs.alert.show("Title Copied")
+    end
   end)
 )
 prefix:bind(
@@ -245,7 +258,10 @@ prefix:bind(
 
 -- Get around paste blockers with cmd+alt+v
 hs.hotkey.bind({ "alt", "cmd", "shift" }, "V", function()
-  hs.eventtap.keyStrokes(hs.pasteboard.getContents())
+  local contents = hs.pasteboard.getContents()
+  if contents then
+    hs.eventtap.keyStrokes(contents)
+  end
 end)
 
 -- Reserve native window shortcuts before applications can reinterpret them.
@@ -268,11 +284,16 @@ focusIndicator.start({
   },
 })
 
--- Reload config on change
+-- Reload config on change (keep global reference so Lua GC does not collect it)
 local home = os.getenv("HOME")
-hs.pathwatcher
-  .new(home .. "/.dotfiles/darwin/.hammerspoon/", function()
-    hs.reload()
+configWatcher = hs.pathwatcher
+  .new(home .. "/.dotfiles/darwin/.hammerspoon/", function(files)
+    for _, file in ipairs(files or {}) do
+      if not file:match("/tests/") then
+        hs.reload()
+        return
+      end
+    end
   end)
   :start()
 hs.alert.show("Hammerspoon config loaded")

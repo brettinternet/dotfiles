@@ -4,13 +4,11 @@
 alias c="code ."
 
 # Navigation
-DEV_DIR="$HOME/dev"
-PERSONAL_DIR="${MY_PROJECTS:-$DEV_DIR/me}"
-alias dev='cd $DEV_DIR'
-alias me='cd $PERSONAL_DIR'
-alias sandbox='cd $DEV_DIR/sandbox'
-alias work='cd $DEV_DIR/work'
-alias ai='cd $PERSONAL_DIR/ai'
+alias dev='cd "$HOME/dev"'
+alias me='cd "${MY_PROJECTS:-$HOME/dev/me}"'
+alias sandbox='cd "$HOME/dev/sandbox"'
+alias work='cd "$HOME/dev/work"'
+alias ai='cd "${MY_PROJECTS:-$HOME/dev/me}/ai"'
 
 alias claude='claude --ide'
 

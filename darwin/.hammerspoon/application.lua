@@ -382,6 +382,9 @@ return {
   end,
 
   press = function(context)
+    if not application_history_watcher then
+      start_application_history()
+    end
     local application, bundle_id, focus_on_show = application_for(context)
     if not application and bundle_id == nil then
       error("no frontmost application")

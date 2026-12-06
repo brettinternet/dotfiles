@@ -34,11 +34,12 @@
     ~/.hammerspoon/:
       glob: true
       path: darwin/.hammerspoon/*
+      exclude: [darwin/.hammerspoon/tests]
       if: "[ -d /Applications/Hammerspoon.app ]"
     ~/.config/ghostty/:
       glob: true
       path: darwin/.config/ghostty/*
-      if: '[ -x "$(command -v ghostty)" ]'
+      if: "[ -d /Applications/Ghostty.app ]"
     ~/Library/Application Support/nushell/config.nu:
       path: base/nushell/config.nu
       force: true
@@ -53,6 +54,8 @@
       path: darwin/.config/hunk/config.toml
     ~/.vscode/extensions/local.kaile-theme:
       path: darwin/vscode/extensions/kaile-theme
+    ~/Library/LaunchAgents/local.capslock-to-escape.plist:
+      path: darwin/LaunchAgents/local.capslock-to-escape.plist
 
 - shell:
     - command: python3 darwin/scripts/install-ioskeley-font.py
@@ -72,10 +75,16 @@
       description: Install Hunk extensions
       stdout: true
       stderr: true
-    - command: >-
-        hidutil property --set
-        '{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":0x700000039,"HIDKeyboardModifierMappingDst":0x700000029}]}'
-      description: Remap Caps Lock to Escape
+    - command: |
+        hidutil property --set \
+          '{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":0x700000039,"HIDKeyboardModifierMappingDst":0x700000029}]}'
+        plist="$HOME/Library/LaunchAgents/local.capslock-to-escape.plist"
+        domain="gui/$(id -u)"
+        if [ -f "$plist" ] && launchctl print "$domain" >/dev/null 2>&1; then
+          launchctl bootout "$domain/local.capslock-to-escape" 2>/dev/null || true
+          launchctl bootstrap "$domain" "$plist"
+        fi
+      description: Remap Caps Lock to Escape (persistent via LaunchAgent)
       stdout: true
     # The text-cursor input indicator can steal key focus for a background app, sending every
     # keystroke to an invisible window (seen with Ghostty: ghostty-org/ghostty discussion 14892).

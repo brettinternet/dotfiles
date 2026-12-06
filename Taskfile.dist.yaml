@@ -65,6 +65,7 @@ tasks:
     desc: Run checks on tracked files
     cmds:
       - python3 -m unittest discover -s darwin/tests
+      - task: test-hammerspoon
       - bun test ai/tests
       - git diff --check
       - python3 ai/generate-config.py --check
@@ -77,6 +78,7 @@ tasks:
     desc: Run checks on staged files
     cmds:
       - python3 -m unittest discover -s darwin/tests
+      - task: test-hammerspoon
       - bun test ai/tests
       - git diff --cached --check
       - python3 ai/generate-config.py --check
@@ -84,6 +86,14 @@ tasks:
       - task: check-files
         vars:
           FILES_CMD: git diff --cached --name-only --diff-filter=ACMR -z
+
+  test-hammerspoon:
+    internal: true
+    cmds:
+      - |
+        for test_file in darwin/.hammerspoon/tests/*_test.lua; do
+          lua "$test_file"
+        done
 
   kaile-generate:
     desc: Regenerate Kaile consumer themes
@@ -166,6 +176,7 @@ tasks:
       - task: test-dotbot
       - python3 -m unittest discover -s base/tests
       - python3 -m unittest discover -s darwin/tests
+      - task: test-hammerspoon
       - bun test ai/tests
       - PYTHONPATH="$(pwd -P)/dotbot/lib/pyyaml/lib" python3 -m unittest discover -s ai/tests
 

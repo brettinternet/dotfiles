@@ -6,11 +6,14 @@ from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 import zipfile
 
 
 FAMILY = "Ioskeley Mono Term"
+REPO = "ahatem/IoskeleyMono"
 ASSET = "IoskeleyMono-Term.zip"
+RELEASE_URL = f"https://github.com/{REPO}/releases/latest/download/{ASSET}"
 
 
 def installed():
@@ -59,18 +62,28 @@ def install_archive(archive, destination):
     return len(members)
 
 
+def download_archive(staging):
+    if shutil.which("gh"):
+        subprocess.run(
+            ["gh", "release", "download", "--repo", REPO,
+             "--pattern", ASSET, "--dir", str(staging)],
+            check=True,
+        )
+        return Path(staging) / ASSET
+    target = Path(staging) / ASSET
+    with urllib.request.urlopen(RELEASE_URL, timeout=60) as response, target.open("wb") as output:
+        shutil.copyfileobj(response, output)
+    return target
+
+
 def main():
     if installed():
         print(f"{FAMILY} is already installed; skipping")
         return
     with tempfile.TemporaryDirectory(prefix="ioskeley-font-") as staging:
-        subprocess.run(
-            ["gh", "release", "download", "--repo", "ahatem/IoskeleyMono",
-             "--pattern", ASSET, "--dir", staging],
-            check=True,
-        )
+        archive = download_archive(staging)
         destination = Path.home() / "Library/Fonts"
-        count = install_archive(Path(staging) / ASSET, destination)
+        count = install_archive(archive, destination)
         print(f"Installed {count} {FAMILY} fonts in {destination}")
 
 

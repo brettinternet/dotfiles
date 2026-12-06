@@ -68,3 +68,8 @@ applicationWatcher:start()
 actionCatalog.registerAll(streamdeck)
 actionCatalog.register(streamdeck, { "command" })
 streamdeck.start()
+
+-- Return watchers so package.loaded.sd keeps them alive across Lua GC.
+return {
+  applicationWatcher = applicationWatcher,
+}
