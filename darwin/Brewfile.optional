@@ -1,7 +1,3 @@
-# CLI
-brew "qrencode"
-brew "wireguard-tools"
-
 # GUI
 cask "db-browser-for-sqlite"
 cask "discord"

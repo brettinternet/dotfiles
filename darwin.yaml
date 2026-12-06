@@ -9,14 +9,21 @@
     - ~/dev/me
     - ~/dev/sandbox
     - ~/dev/work
+    - ~/.ssh/config.d
+    - ~/.ssh/defaults.d
 
 - clean:
     - ~/.hammerspoon
     - ~/.config/ghostty
     - ~/.config/mise/conf.d
     - ~/.config/hunk
+    - ~/.ssh/defaults.d
 
 - link:
+    ~/.ssh/config.d/00-macos.conf:
+      path: darwin/.ssh/config.d/00-macos.conf
+    ~/.ssh/defaults.d/00-pqc.conf:
+      path: darwin/.ssh/defaults.d/00-pqc.conf
     ~/.bin/chromium-apps:
       path: darwin/scripts/chromium-apps.py
     ~/Library/Application Support/Chromium/Chromium Initial Preferences:
@@ -55,6 +62,32 @@
       path: darwin/LaunchAgents/local.capslock-to-escape.plist
 
 - shell:
+    - command: |
+        set -eu
+
+        ssh_dir="$HOME/.ssh"
+        ssh_config="$ssh_dir/config"
+        include='Include ~/.ssh/defaults.d/*'
+
+        umask 077
+        mkdir -p "$ssh_dir"
+        if [ -f "$ssh_config" ] && grep -Fqx "$include" "$ssh_config"; then
+          chmod 600 "$ssh_config"
+        else
+          temporary="$(mktemp "$ssh_config.XXXXXX")"
+          trap 'unlink "$temporary" 2>/dev/null || true' EXIT HUP INT TERM
+          {
+            if [ -f "$ssh_config" ]; then
+              cat "$ssh_config"
+              printf '\n'
+            fi
+            printf 'Host *\n%s\n' "$include"
+          } > "$temporary"
+          chmod 600 "$temporary"
+          mv "$temporary" "$ssh_config"
+          trap - EXIT HUP INT TERM
+        fi
+      description: Include managed macOS SSH defaults
     - command: python3 darwin/scripts/install-ioskeley-font.py
       description: Install Ioskeley Mono Term unless already present
       stdout: true
