@@ -10,10 +10,16 @@ Orchestrate parallel coding agents in Herdr to work through `$ARGUMENTS`, confin
 Verify you are inside Herdr (`test "${HERDR_ENV:-}" = 1`). If not, stop and say so; never inspect or control another Herdr session.
 
 Parse `$ARGUMENTS` using `backlog-source-workflow`:
-- **Sources and selectors:** accept one or more backlog sources (preserving explicit source priority order), `bl --workspace NAME`, loose Markdown, GitHub Issues, or Linear, plus optional item selectors. When explicit item IDs are supplied, work only those items; respect `blocked_by` edges among them, and stop or ask if a selected item depends on an incomplete item outside the explicit list rather than silently expanding scope. Without item selectors, work through all open eligible items.
+- **Sources and selectors:** accept one or more backlog sources (preserving explicit source priority order), `bl --workspace NAME`, loose Markdown, GitHub Issues, or Linear, plus optional item selectors. When explicit item IDs are supplied, work only those items; respect `blocked_by` edges among them, and stop or ask if a selected item depends on an incomplete item outside the explicit list rather than silently expanding scope. Without item selectors, work through all open eligible items, skipping `draft`/`backlog`-category items unless explicitly named by ID.
 - **Options:** `--parallel N` (default `3`), `--delivery auto|merge|pr|branch` (default `auto`), `--tab-group auto|item|shared` (default `auto`), `--kind auto|pi|claude|codex` (default `auto`), `--watch` (keep waiting for newly added or externally unblocked items once the current queue drains).
 
-Before spawning anything, reconcile existing state: check `~/.local/state/backlog-supervise.json` (if present), `agent --list`, `mise exec worktrunk -- wt list --format=json`, and active claims (`bl ls 'is:claimed' --json` or provider equivalent). Adopt any live workers and verified worktrees from an earlier or compacted pass rather than spawning duplicates.
+Before spawning anything, reconcile existing state: check `~/.local/state/backlog-supervise.json` (if present), `agent --list`, `mise exec worktrunk -- wt list --format=json`, and active items/claims (`bl ls 'category:active' --json`, `bl ls 'is:claimed' --json`, or provider equivalent). Adopt any live workers and verified worktrees from an earlier or compacted pass rather than spawning duplicates.
+
+For any open `in-progress` (`category:active`) item in scope that is **not** one of your adopted workers, verify whether another agent or human is actively on it before touching it:
+1. Check Worklease claims (`bl show <ID> --json` → open unexpired `data.claims`), live contact channels (`data.sessions[].contact`, such as a live Herdr pane or Claude peer), `agent --list` / `herdr pane list`, and linked changes (`bl changes <ID> --json`).
+2. If another session holds an active claim, any session reports a live contact channel (`working`, `idle`, `waiting`), or a live pane is running in its linked worktree, leave it untouched (treat dependents as waiting on external work).
+3. If it already has an open PR, report it as review-pending instead of re-implementing it.
+4. Otherwise (no active claim, no live contact/pane, no open PR): inspect `bl history <ID> --json` and any linked worktree (`wt list --format=json` and `agent-creation.json`). Resume abandoned prior agent work ahead of new `todo` items (reusing its linked worktree when present, or creating a fresh one if absent). If ownership is ambiguous (dirty unowned worktree, human edits, or uncoordinated activity), report it and ask via `ask_user_question` before claiming or resuming.
 
 ## Delivery Mode
 
