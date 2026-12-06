@@ -18,6 +18,8 @@ Before introducing a new pattern, search for an existing implementation and reus
 
 For UI changes: cut taglines, helper text and secondary labels. If a screen needs them to make sense, fix the layout. Make the best decision that will elevate all three: the user experience, developer experience, and agent experience always, without breaking anything.
 
+All cryptographic implementations must be post-quantum safe: use standardized post-quantum or hybrid algorithms (e.g., ML-KEM, ML-DSA) for asymmetric operations, and at least 256-bit symmetric primitives and hashes. If an external protocol or dependency forces classical-only cryptography, surface the constraint explicitly rather than silently falling back.
+
 ## Testing
 
 Never use TDD or write tests first. Implement, then verify with the existing suite and direct execution.
