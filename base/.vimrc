@@ -41,8 +41,8 @@ set wildmenu                                " show a navigable menu for tab comp
 set wildmode=longest,list,full
 "set nocursorline                            " don't highlight current line
 set expandtab                               " expand tabs to spaces - https://vim.fandom.com/wiki/Indenting_source_code
-set shiftwidth=4                            " normal mode indentation commands use 2 spaces
-set softtabstop=4                           " insert mode tab and backspace use 2 spaces
+set shiftwidth=4                            " normal mode indentation commands use 4 spaces
+set softtabstop=4                           " insert mode tab and backspace use 4 spaces
 set ignorecase                              " case-insensitive search
 set smartcase                               " case-sensitive search if any caps
 set incsearch                               " search as you type
@@ -156,14 +156,9 @@ if !exists('g:colors_name')
     silent! colorscheme retrobox
 endif
 
-" Cursor shape per mode (block in normal, bar in insert).
-if exists('$TMUX')
-    let &t_SI = "\<Esc>Ptmux;\<Esc>\<Esc>]50;CursorShape=1\x7\<Esc>\\"
-    let &t_EI = "\<Esc>Ptmux;\<Esc>\<Esc>]50;CursorShape=0\x7\<Esc>\\"
-else
-    let &t_SI = "\<Esc>]50;CursorShape=1\x7"
-    let &t_EI = "\<Esc>]50;CursorShape=0\x7"
-endif
+" Cursor shape per mode via standard DECSCUSR (bar in insert, block in normal).
+let &t_SI = "\e[6 q"
+let &t_EI = "\e[2 q"
 
 " Inherit the terminal's background instead of painting our own.
 hi Normal guibg=NONE ctermbg=NONE

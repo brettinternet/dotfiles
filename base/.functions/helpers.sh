@@ -13,11 +13,13 @@ function disk_ids {
 
 # Print console colors
 function palette {
-  local colors
-  for n in {000..255}; do
-    colors+=("%F{$n}$n%f")
+  local n
+  for n in $(seq 0 255); do
+    printf '\033[38;5;%dm%03d\033[0m ' "$n" "$n"
+    if (( (n + 1) % 16 == 0 )); then
+      printf '\n'
+    fi
   done
-  print -cP "${colors[@]}"
 }
 
 # Moving around
@@ -33,6 +35,9 @@ alias :q='exit'
 function up {
   if [[ "$#" -lt 1 ]] ; then
     cd .. || return
+  elif [[ ! "$1" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'up: levels must be a positive integer\n' >&2
+    return 1
   else
     local CDSTR=""
     local i

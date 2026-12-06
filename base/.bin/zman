@@ -1,6 +1,11 @@
-#!/bin/zsh
+#!/usr/bin/env sh
 # DESC: Searches zshall with special keyword ($1) matching
+set -eu
 
-PAGER="less -g -s '+/^       "$1"'" command man zshall
+if [ "$#" -lt 1 ] || [ -z "$1" ]; then
+  printf 'usage: zman KEYWORD\n' >&2
+  exit 2
+fi
 
-# vim:ft=zsh:et
+escaped=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+PAGER="less -g -s '+/^       $escaped'" exec man zshall

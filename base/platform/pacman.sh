@@ -10,18 +10,17 @@ alias mirror='sudo reflector --protocol http --protocol https --latest 50 --numb
 # List all installed packages with a short description
 function paclist() {
   # Source: https://bbs.archlinux.org/viewtopic.php?id=93683
-  LC_ALL=C pacman -Qei "$(pacman -Qu | cut -d " " -f 1)" | \
-  awk 'BEGIN {FS=":"} /^Name/{printf("\033[1;36m%s\033[1;37m", $2)} /^Description/{print $2}'
+  pacman -Qu | cut -d " " -f 1 | xargs -r env LC_ALL=C pacman -Qei | \
+    awk 'BEGIN {FS=":"} /^Name/{printf("\033[1;36m%s\033[1;37m", $2)} /^Description/{print $2}'
 }
 
 # List all disowned files in your system
-function pacdisowned() {
+function pacdisowned() (
   local tmp db fs
-  tmp=${TMPDIR-/tmp}/pacman-disowned-$UID-$$
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/pacman-disowned.XXXXXX")
   db=$tmp/db
   fs=$tmp/fs
 
-  mkdir "$tmp"
   trap 'rm -rf "$tmp"' EXIT
 
   pacman -Qlq | sort -u > "$db"
@@ -30,11 +29,12 @@ function pacdisowned() {
     \( -type d -printf '%p/\n' -o -print \) | sort > "$fs"
 
   comm -23 "$fs" "$db"
-}
+)
 
 # Open the website of an ArchLinux package
 if [ -x "$(command -v xdg-open)" ]; then
   function pacweb() {
+    local pkg infos repo arch
     pkg="$1"
     infos="$(pacman -Si "$pkg")"
     if [[ -z "$infos" ]]; then
@@ -47,26 +47,26 @@ if [ -x "$(command -v xdg-open)" ]; then
 fi
 
 # Pacman hygiene
-function pacman_clean() {
+function pacman_clean() (
   set -uo pipefail
 
-  ORPHANS=$(pacman -Qtdq)
-  if [[ $ORPHANS ]]; then
-  # Remove pacman orphans
-  sudo pacman -Rns "$ORPHANS"
+  local orphans
+  if orphans=$(pacman -Qtdq) && [[ -n "$orphans" ]]; then
+    # Remove pacman orphans
+    printf '%s\n' "$orphans" | xargs -o sudo pacman -Rns
   fi
 
-  if [ -x "$(command -v xdg-open)" ]; then
-  # Update configuration files
-  # https://wiki.archlinux.org/index.php/Pacman/Pacnew_and_Pacsave
-  sudo pacdiff
+  if command -v pacdiff >/dev/null 2>&1; then
+    # Update configuration files
+    # https://wiki.archlinux.org/index.php/Pacman/Pacnew_and_Pacsave
+    sudo pacdiff
   else
-  echo "Install pacdiff to update configuration files"
+    echo "Install pacdiff to update configuration files"
   fi
 
   # Clean up pacman cache
   sudo pacman -Sc
-}
+)
 
 function pacmanallkeys() {
   curl -sL https://www.archlinux.org/people/{developers,trusted-users}/ | \
@@ -86,7 +86,7 @@ function pacmansignkeys() {
 
 # Helpful Pacman cmds
 function pacman_help {
-    cat <<- EOF
+    cat <<- 'EOF'
 sudo pacman -S 	Install packages from the repositories
 sudo pacman -U 	Install a package from a local file
 sudo pacman -S --asdeps 	Install packages as dependencies of another package
@@ -103,7 +103,6 @@ sudo pacman -Sy && sudo abs && sudo aur 	Update and refresh the local package, A
 sudo pacman -Sy && sudo abs 	Update and refresh the local package and ABS databases
 sudo pacman -Sy && sudo aur 	Update and refresh the local package and AUR databases
 sudo pacman -Sy 	Update and refresh the local package database
-sudo pacman -Syu 	Sync with repositories before upgrading packages
 sudo pacman -Syu 	Sync with repositories before upgrading packages
 sudo pacman -Fy 	Download fresh package databases from the server
 pacman -Fs 	Search package file names for matching strings

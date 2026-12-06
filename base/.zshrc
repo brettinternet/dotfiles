@@ -25,7 +25,6 @@ setopt interactive_comments
 setopt append_history extended_history hist_expire_dups_first hist_find_no_dups
 setopt hist_ignore_dups hist_ignore_space hist_reduce_blanks hist_verify
 setopt inc_append_history
-setopt pushd_ignore_dups
 setopt auto_cd beep notify nomatch
 setopt extended_glob glob_dots list_packed
 setopt auto_pushd pushd_silent pushd_to_home pushd_ignore_dups pushd_minus
@@ -176,10 +175,45 @@ bindkey '\e[108;6u' hard-clear-screen-and-title
 # -- Plugins via zinit ----------------------------------------
 # Helpful plugin list: https://github.com/zdharma/Zsh-100-Commits-Club
 
+# Bootstrap mise before compinit so _mise and mise-managed tool completions
+# (such as _atuin) are on fpath before the single compinit call below.
+mise_release_os() {
+  case "$(uname -s)" in
+    Darwin) echo macos ;;
+    Linux) echo linux ;;
+  esac
+}
+
+mise_release_arch() {
+  case "$(uname -m)" in
+    x86_64|amd64) echo x64 ;;
+    arm64|aarch64) echo arm64 ;;
+  esac
+}
+
+zinit as="command" lucid from="gh-r" for \
+    id-as="mise" \
+    bpick"mise-v*-$(mise_release_os)-$(mise_release_arch).tar.gz" \
+    atclone='zinit_activate_release_command mise ./mise "./mise/bin/mise" && zinit_generate_file _mise "$REPLY" completion zsh' \
+    atpull="%atclone" \
+    atload='zinit_activate_release_command mise ./mise "./mise/bin/mise" && zinit_eval_init mise "$REPLY" activate zsh' \
+    jdx/mise
+unset -f mise_release_os mise_release_arch
+
 # Completion functions must be on fpath before the single compinit call below.
 zinit ice light-mode atpull'zinit creinstall -q .'
 zinit light zsh-users/zsh-completions
 fpath+=( "${ZINIT[PLUGINS_DIR]}/zsh-users---zsh-completions/src" )
+
+if (( ${+commands[atuin]} )); then
+  ZSH_COMPLETIONS_DIR="$ZSH_CACHE_DIR/completions"
+  command mkdir -p "$ZSH_COMPLETIONS_DIR"
+  if [[ ! -f "$ZSH_COMPLETIONS_DIR/_atuin" || "${commands[atuin]}" -nt "$ZSH_COMPLETIONS_DIR/_atuin" ]]; then
+    zinit_generate_file "$ZSH_COMPLETIONS_DIR/_atuin" "${commands[atuin]}" gen-completions --shell zsh || true
+  fi
+  fpath+=( "$ZSH_COMPLETIONS_DIR" )
+  unset ZSH_COMPLETIONS_DIR
+fi
 
 zinit wait lucid light-mode for \
   atload"_zsh_autosuggest_start" \
@@ -209,12 +243,9 @@ compdef _zinit zinit
 
 # -- Programs ----------------------------------------
 
-# https://zdharma-continuum.github.io/zinit/wiki/Direnv-explanation/
-# https://github.com/direnv/direnv/issues/68
-zinit from"gh-r" as"program" \
-  atload='zinit_activate_release_command direnv ./direnv "./direnv.*" && zinit_eval_init direnv "$REPLY" hook zsh' for \
-    direnv/direnv
-
+if (( ${+commands[direnv]} )); then
+  zinit_eval_init direnv "${commands[direnv]}" hook zsh
+fi
 
 # Emacs
 if [ -x "$(command -v emacs)" ]; then
@@ -222,48 +253,15 @@ if [ -x "$(command -v emacs)" ]; then
   zinit light doomemacs/doomemacs
 fi
 
-zinit ice as"command" from"gh-r" bpick"atuin-[ax]*.tar.gz" \
-    atclone='zinit_activate_release_command atuin ./atuin "./atuin*/atuin" && zinit_generate_file _atuin "$REPLY" gen-completions --shell zsh' \
-    atpull="%atclone" \
-    atload='zinit_activate_release_command atuin ./atuin "./atuin*/atuin" && zinit_eval_init atuin "$REPLY" init zsh'
-
-zinit light atuinsh/atuin
-
-zinit as="command" lucid from="gh-r" for \
-    id-as="usage" \
-    pick="usage" \
-    atload='zinit_activate_release_command usage ./usage' \
-    jdx/usage
-
-mise_release_os() {
-  case "$(uname -s)" in
-    Darwin) echo macos ;;
-    Linux) echo linux ;;
-  esac
-}
-
-mise_release_arch() {
-  case "$(uname -m)" in
-    x86_64|amd64) echo x64 ;;
-    arm64|aarch64) echo arm64 ;;
-  esac
-}
-
-zinit as="command" lucid from="gh-r" for \
-    id-as="mise" \
-    bpick"mise-v*-$(mise_release_os)-$(mise_release_arch).tar.gz" \
-    atclone='zinit_activate_release_command mise ./mise "./mise/bin/mise" && zinit_generate_file _mise "$REPLY" completion zsh' \
-    atpull="%atclone" \
-    atload='zinit_activate_release_command mise ./mise "./mise/bin/mise" && zinit_eval_init mise "$REPLY" activate zsh' \
-    jdx/mise
-unset -f mise_release_os mise_release_arch
-
+if (( ${+commands[atuin]} )); then
+  zinit_eval_init atuin "${commands[atuin]}" init zsh
+fi
 
 if (( ${+commands[zoxide]} )); then
   eval "$(zoxide init zsh)"
 fi
 
-if [[ "$OSTYPE" == linux* ]]; then
+if [[ "$OSTYPE" == linux* ]] && ! (( ${+commands[eza]} )); then
   eza_release_target() {
     case "$(uname -m)" in
       x86_64|amd64) echo x86_64-unknown-linux-gnu ;;
@@ -285,6 +283,10 @@ fi
 
 if (( ${+commands[eza]} )); then
   alias ls='eza --group-directories-first'
+  alias ll='eza --group-directories-first -lh --classify=auto'
+  alias lla='eza --group-directories-first -lhA --classify=auto'
+  alias la='eza --group-directories-first -A --classify=auto'
+  alias lh='eza -al -s modified --reverse | head'
 elif [[ "$OSTYPE" == darwin* ]]; then
   alias ls='ls -G'
 else

@@ -64,6 +64,7 @@ tasks:
   check:
     desc: Run checks on tracked files
     cmds:
+      - python3 -m unittest discover -s base/tests
       - python3 -m unittest discover -s darwin/tests
       - task: test-hammerspoon
       - bun test ai/tests
@@ -77,6 +78,7 @@ tasks:
   check-staged:
     desc: Run checks on staged files
     cmds:
+      - python3 -m unittest discover -s base/tests
       - python3 -m unittest discover -s darwin/tests
       - task: test-hammerspoon
       - bun test ai/tests
@@ -120,7 +122,7 @@ tasks:
               *.sh|*.bash|*.ksh|*.bashrc|*.bash_profile|*.bash_login|*.bash_logout)
                 shell_files+=("$file")
                 ;;
-              ai/.bin/*)
+              ai/.bin/*|base/.bin/*)
                 if [[ -f "$file" ]]; then
                   IFS= read -r first_line < "$file" || true
                   case "$first_line" in

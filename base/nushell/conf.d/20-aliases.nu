@@ -77,16 +77,37 @@ def --env up [levels: int = 1] {
 
 def --env dotfiles [] { cd ~/.dotfiles }
 
-alias ll = ls -lhF
-alias lla = ls -lhAF
-alias la = ls -AF
+def --wrapped ll [...rest] {
+    if not (which eza | is-empty) {
+        ^eza --group-directories-first -lh --classify=auto ...$rest
+    } else {
+        ls -lhF ...$rest
+    }
+}
+
+def --wrapped lla [...rest] {
+    if not (which eza | is-empty) {
+        ^eza --group-directories-first -lhA --classify=auto ...$rest
+    } else {
+        ls -lhAF ...$rest
+    }
+}
+
+def --wrapped la [...rest] {
+    if not (which eza | is-empty) {
+        ^eza --group-directories-first -A --classify=auto ...$rest
+    } else {
+        ls -AF ...$rest
+    }
+}
+
 alias lsa = la
 def lsg [pattern: string] { lla | ^grep $pattern }
 
 alias psa = ^ps aux
 def psg [pattern: string] { ^ps aux | ^grep -v grep | ^grep $pattern }
-alias ka9 = killall -9
-alias k9 = kill -9
+alias ka9 = ^killall -9
+alias k9 = ^kill -9
 
 alias df = ^df -h
 alias du = ^du -h -d 2
@@ -94,7 +115,13 @@ alias grep = ^grep --color=auto
 alias less = ^less -R
 alias tf = ^tail -f
 alias l = less
-def lh [] { ls -alt | first 10 }
+def --wrapped lh [...rest] {
+    if not (which eza | is-empty) {
+        ^eza -al -s modified --reverse ...$rest | lines | first 10 | str join "\n"
+    } else {
+        ls -alt ...$rest | lines | first 10 | str join "\n"
+    }
+}
 
 alias e = emacs
 def --wrapped vim [...rest] {

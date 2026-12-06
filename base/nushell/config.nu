@@ -90,7 +90,13 @@ load-env {
         } else {
             "red"
         }
-        let path = ($env.PWD | str replace $env.HOME "~")
+        let path = if $env.PWD == $env.HOME {
+            "~"
+        } else if ($env.PWD | str starts-with $"($env.HOME)/") {
+            $"~($env.PWD | str substring ($env.HOME | str length)..)"
+        } else {
+            $env.PWD
+        }
 
         $"($hostname)($virtualenv)($jobs)(ansi $status_color)($path)(ansi reset)"
     }
@@ -103,4 +109,9 @@ source ($nu.default-config-dir | path join "conf.d/10-environment.nu")
 source ($nu.default-config-dir | path join "conf.d/20-aliases.nu")
 source ($nu.default-config-dir | path join "conf.d/30-git.nu")
 source ($nu.default-config-dir | path join "conf.d/40-integrations.nu")
-source ($nu.default-config-dir | path join "conf.d/50-darwin.nu")
+const darwin_config = if $nu.os-info.name == "macos" {
+    $nu.default-config-dir | path join "conf.d/50-darwin.nu"
+} else {
+    null
+}
+source $darwin_config

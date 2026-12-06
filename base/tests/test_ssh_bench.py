@@ -1,11 +1,10 @@
 import os
-from pathlib import Path
 import runpy
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
-
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".bin/ssh-bench"
 
@@ -50,7 +49,11 @@ os.execvp("sh", ["sh", "-c", command])
     def run_bench(self, *targets):
         return subprocess.run(
             [str(SCRIPT), "--size", "1", "--runs", "1", "--timeout", "1", *targets],
-            env=self.env, capture_output=True, text=True, timeout=10,
+            check=False,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
 
     def test_failed_connection_does_not_get_speed_or_stop_comparison(self):
@@ -119,7 +122,11 @@ os.execvp("sh", ["sh", "-c", command])
     def test_invalid_size(self):
         result = subprocess.run(
             [str(SCRIPT), "--size", "0", "working"],
-            env=self.env, capture_output=True, text=True, timeout=10,
+            check=False,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         self.assertEqual(result.returncode, 2)
 

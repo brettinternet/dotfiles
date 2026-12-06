@@ -23,27 +23,29 @@ while getopts ":hrdmf:" opt; do
   case $opt in
     h)
       usage
+      exit 0
       ;;
     r)
       # Standard report view https://github.com/chubin/wttr.in#data-rich-output-format-v2
-      # head removes last line which is a twitter advertisement
-      curl -s wttr.in | sed '$d'
+      # sed removes last line which is a twitter advertisement
+      curl -fsS https://wttr.in | sed '$d'
       ;;
     f)
-      # Map view https://github.com/chubin/wttr.in#map-view-v3
-      curl -s "wttr.in/?format=$OPTARG"
+      # Simple view https://github.com/chubin/wttr.in#one-line-output
+      curl -fsS "https://wttr.in/?format=$OPTARG"
       ;;
     d)
       # Data-rich view https://github.com/chubin/wttr.in#data-rich-output-format-v2
-      curl -s v2.wttr.in | sed '$d'
+      curl -fsS https://v2.wttr.in | sed '$d'
       ;;
     m)
       # Map view https://github.com/chubin/wttr.in#map-view-v3
       # Alacritty currently doesn't support sixel images https://github.com/alacritty/alacritty/issues/910
-      curl -s v3.wttr.in/Utah.sxl | sed '$d'
+      curl -fsS https://v3.wttr.in/Utah.sxl | sed '$d'
       ;;
     *)
-      usage
+      usage >&2
+      exit 2
       ;;
   esac
 done
@@ -51,5 +53,5 @@ done
 shift $((OPTIND - 1))
 
 if [[ $OPTIND == 1 ]]; then
-  curl -s "wttr.in/?format=4"
+  curl -fsS "https://wttr.in/?format=4"
 fi
