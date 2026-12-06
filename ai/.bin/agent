@@ -15,8 +15,11 @@
 #                                            # launch outside Herdr in an explicit session
 #   agent alice -w maintenance -t review --reuse-pane -n
 #                                            # preview only; does not contact Herdr
+#   agent bob -k auto -t review -p '/skill:backlog-implement'
+#                                            # match caller harness; rewrites /skill: for claude/codex
 #   agent --list                             # list live agents and their locations
 #   agent --status alice                     # inspect alice's current status as JSON
+#   agent --wait-any alice bob --timeout 4m  # wait until any named agent blocks, finishes, or exits
 #   agent alice -t --close-on-done -- 'Review this diff'
 #                                            # watch working -> done/idle, then close unless focused; Ctrl-C cancels
 #   agent alice -t --wait -- 'Review this diff'
@@ -46,6 +49,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "base/lib"))
 from herdr_launch import HerdrError, herdr_client, placed_pane
 
 KINDS = ("pi", "claude", "codex")
+KIND_CHOICES = (*KINDS, "auto")
+WAIT_STATES = ("idle", "working", "blocked", "done", "unknown")
+WAIT_ANY_DEFAULT_STATES = ("blocked", "done", "idle", "unknown")
 LIVE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 DEFAULT_STARTUP_TIMEOUT = 30
 PI_LAUNCHERS_PATH = Path(__file__).resolve().parents[1] / "pi/launchers.json"
@@ -70,6 +76,10 @@ examples:
   agent alice -s                         split the calling Herdr pane (right)
   agent alice -s down -T "Dependency PRs"
   agent "Auth review" -t                 fresh tab titled "Auth review", live name auth-review
+  agent bl-12 -k auto -t bl-12 -p '/skill:backlog-implement BL-12'
+                                         match caller harness in a fresh tab in the current workspace
+  agent --wait-any bl-12 bl-13 --timeout 4m
+                                         wait until any named live agent blocks, settles, or exits
   agent alice -w maintenance -t review   tab in the "maintenance" workspace for this checkout
 
   # Scheduled launch, including outside Herdr; copies exported APPRISE_URLS
@@ -87,17 +97,28 @@ On failure, inspect the
 retained pane before retrying: a timeout does not prove the agent never started."""
 
 
+def parse_duration(raw: str, flag: str) -> int:
+    duration = re.fullmatch(r"([0-9]+)([smh])", raw)
+    if duration is None:
+        raise ValueError(f"{flag} must be a nonnegative integer followed by s, m, or h")
+    return int(duration[1]) * {"s": 1, "m": 60, "h": 3600}[duration[2]]
+
+
 def arguments() -> tuple[argparse.Namespace, list[str]]:
     parser = argparse.ArgumentParser(
         description=__doc__, epilog=EXAMPLES, allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("name", nargs="?", metavar="NAME", help="display name, or exact live name with --close")
+    parser.add_argument("names", nargs="*", metavar="NAME",
+                        help="display name, exact live name with --close/--status, or live names with --wait-any")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--close", action="store_true", help="close the pane hosting NAME (terminates its processes)")
     action.add_argument("--list", action="store_true", help="list live agents and their locations as Herdr JSON")
     action.add_argument("--status", action="store_true", help="show the exact live NAME's status as Herdr JSON")
-    parser.add_argument("-k", "--kind", choices=KINDS, default="pi", help="agent CLI (default: pi)")
+    action.add_argument("--wait-any", action="store_true",
+                        help="wait until any named live agent reaches --until state (default: blocked/done/idle/unknown) or disappears")
+    parser.add_argument("-k", "--kind", choices=KIND_CHOICES, default="pi",
+                        help="agent CLI, or auto to match the calling harness (default: pi)")
     parser.add_argument("--preset", metavar="NAME",
                         help="Pi manifest launcher preset from ai/pi/launchers.json (only with -k pi)")
     parser.add_argument("-C", "--cwd", type=Path, default=Path.cwd(), metavar="DIR",
@@ -127,9 +148,12 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
                             "report blocking once per episode and keep waiting; cancel on unknown")
     herdr.add_argument("--retain-for", metavar="DURATION",
                        help="retain a completed pane before auto-close, e.g. 30m; integer s/m/h (default: 0s)")
+    herdr.add_argument("--timeout", metavar="DURATION",
+                       help="maximum time for --wait-any, e.g. 4m; integer s/m/h (default: wait indefinitely)")
+    herdr.add_argument("--until", action="append", choices=WAIT_STATES, default=[],
+                       help="state to wake --wait-any; repeatable (default: blocked, done, idle, unknown)")
     herdr.add_argument("-p", "--prompt", metavar="TEXT",
-                       help="submit TEXT once the agent is ready; Herdr start never sees a native prompt's agent "
-                            "become ready, so use this for unattended launches")
+                       help="submit TEXT once the agent is ready; leading /skill:NAME adapts for claude and codex")
     herdr.add_argument("--startup-timeout", type=int, metavar="SECONDS",
                        help=f"wait for interactive readiness, 1-300 (default: {DEFAULT_STARTUP_TIMEOUT})")
     herdr.add_argument("--herdr-session", metavar="SESSION",
@@ -142,10 +166,41 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
     args = parser.parse_args(raw[:boundary])
     native = raw[boundary + 1:]
 
-    if not args.list and args.name is None:
-        parser.error("NAME is required unless --list is used")
-    if args.list and args.name is not None:
+    if args.wait_any:
+        allowed = {"--wait-any", "--timeout", "--until", "--herdr-session", "-n", "--dry-run", "-C", "--cwd"}
+        supplied = {word.split("=", 1)[0] for word in raw[:boundary] if word.startswith("-")}
+        if supplied - allowed or native:
+            parser.error("--wait-any accepts only --timeout, --until, --herdr-session, --dry-run, --cwd, and NAME...")
+        if not args.names:
+            parser.error("at least one NAME is required with --wait-any")
+        for name in args.names:
+            if not LIVE_NAME.fullmatch(name):
+                parser.error(f"NAME must match {LIVE_NAME.pattern}")
+        args.names = list(dict.fromkeys(args.names))
+        args.until = list(dict.fromkeys(args.until)) if args.until else list(WAIT_ANY_DEFAULT_STATES)
+        if args.timeout is not None:
+            try:
+                args.timeout = parse_duration(args.timeout, "--timeout")
+            except ValueError as error:
+                parser.error(str(error))
+        if args.herdr_session is None and os.environ.get("HERDR_ENV") != "1":
+            parser.error("--wait-any requires running inside Herdr or --herdr-session")
+        if args.herdr_session is not None and not args.herdr_session.strip():
+            parser.error("Herdr session must not be blank")
+        return args, native
+
+    if args.timeout is not None or args.until:
+        parser.error("--timeout and --until require --wait-any")
+    if args.list and args.names:
         parser.error("--list does not accept NAME")
+    if not args.list:
+        if not args.names:
+            parser.error("NAME is required unless --list is used")
+        if len(args.names) > 1:
+            parser.error("multiple NAME arguments require --wait-any")
+        args.name = args.names[0]
+    else:
+        args.name = None
     if args.close or args.list or args.status:
         operation = "--close" if args.close else "--status" if args.status else "--list"
         allowed = {operation, "--herdr-session", "-n", "--dry-run", "-C", "--cwd"}
@@ -160,15 +215,15 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
             parser.error("Herdr session must not be blank")
         return args, native
 
-    if args.preset is not None and args.kind != "pi":
+    if args.preset is not None and args.kind not in ("pi", "auto"):
         parser.error("--preset is only supported with -k pi")
     if args.retain_for is not None:
         if not args.close_on_done:
             parser.error("--retain-for requires --close-on-done")
-        duration = re.fullmatch(r"([0-9]+)([smh])", args.retain_for)
-        if duration is None:
-            parser.error("--retain-for must be a nonnegative integer followed by s, m, or h")
-        args.retain_for = int(duration[1]) * {"s": 1, "m": 60, "h": 3600}[duration[2]]
+        try:
+            args.retain_for = parse_duration(args.retain_for, "--retain-for")
+        except ValueError as error:
+            parser.error(str(error))
     else:
         args.retain_for = 0
     args.reuse_tab = args.reuse_tab or args.reuse_pane
@@ -509,9 +564,109 @@ def preset_arguments(name: str) -> list[str]:
     return arguments
 
 
+def detect_caller_kind(args: argparse.Namespace, *, query_herdr: bool) -> str:
+    if (query_herdr and args.herdr_session is None
+            and os.environ.get("HERDR_ENV") == "1" and os.environ.get("HERDR_PANE_ID")):
+        try:
+            pane = herdr_client(args)("pane", "current", "--current")["result"]["pane"]
+            detected = pane.get("agent")
+            if detected in KINDS:
+                return detected
+        except (HerdrError, KeyError, TypeError, ValueError):
+            pass
+    if os.environ.get("PI_SESSION_ID") or os.environ.get("PI_CODING_AGENT") == "true":
+        return "pi"
+    if (os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDE_SESSION_ID")
+            or os.environ.get("CLAUDECODE") == "1"):
+        return "claude"
+    if os.environ.get("CODEX_THREAD_ID"):
+        return "codex"
+    raise ValueError("Cannot detect caller agent kind; pass -k pi|claude|codex explicitly")
+
+
+def normalize_skill_prompt(kind: str, prompt: str) -> str:
+    if not prompt.startswith("/skill:"):
+        return prompt
+    if kind == "claude":
+        return "/" + prompt.removeprefix("/skill:")
+    if kind == "codex":
+        return "$" + prompt.removeprefix("/skill:")
+    return prompt
+
+
+AGENT_SUMMARY_KEYS = (
+    "pane_id",
+    "tab_id",
+    "workspace_id",
+    "agent",
+    "agent_status",
+    "focused",
+    "state_change_seq",
+)
+
+
+def wait_any(args: argparse.Namespace) -> None:
+    if args.dry_run:
+        print(json.dumps({
+            "dry_run": True,
+            "wait_any": args.names,
+            "until": args.until,
+            "timeout_seconds": args.timeout,
+            "session": args.herdr_session or "inherited",
+        }))
+        return
+    h = herdr_client(args)
+    targets = set(args.until)
+    interval = poll_interval()
+    deadline = None if args.timeout is None else time.monotonic() + args.timeout
+    while True:
+        live_agents = h("agent", "list")["result"]["agents"]
+        by_name: dict[str, dict] = {}
+        for item in live_agents:
+            name = item.get("name")
+            if name in args.names:
+                if name in by_name:
+                    raise ValueError(f"Multiple agents have live name {name!r}; refusing to guess")
+                by_name[name] = item
+        summaries: dict[str, dict] = {}
+        matched: list[dict] = []
+        for name in args.names:
+            info = by_name.get(name)
+            if info is None:
+                summary = {"name": name, "present": False, "agent_status": None, "focused": False}
+                summaries[name] = summary
+                matched.append({"event": "absent", **summary})
+                continue
+            status = info.get("agent_status") or "unknown"
+            summary = {
+                "name": name,
+                "present": True,
+                **{key: info.get(key) for key in AGENT_SUMMARY_KEYS if key in info},
+                "agent_status": status,
+                "focused": bool(info.get("focused")),
+            }
+            summaries[name] = summary
+            if status in targets:
+                matched.append({"event": status, **summary})
+        if matched:
+            print(json.dumps({"result": {"matched": matched, "agents": summaries, "timed_out": False}}), flush=True)
+            return
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                print(json.dumps({"result": {"matched": [], "agents": summaries, "timed_out": True}}), flush=True)
+                return
+            time.sleep(min(interval, max(0.01, remaining)))
+        else:
+            time.sleep(interval)
+
+
 def main() -> int:
     args, native = arguments()
     try:
+        if args.wait_any:
+            wait_any(args)
+            return 0
         if args.status:
             if args.dry_run:
                 print(json.dumps({"dry_run": True, "status": args.name, "session": args.herdr_session or "inherited"}))
@@ -527,6 +682,12 @@ def main() -> int:
         if args.close:
             close_agent(args)
             return 0
+        if args.kind == "auto":
+            args.kind = detect_caller_kind(args, query_herdr=not args.dry_run)
+        if args.preset is not None and args.kind != "pi":
+            raise ValueError("--preset is only supported with -k pi")
+        if args.prompt is not None:
+            args.prompt = normalize_skill_prompt(args.kind, args.prompt)
         variables = child_variables(args.env, args.name)
         if args.preset is not None:
             native = [*preset_arguments(args.preset), *native]

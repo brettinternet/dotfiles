@@ -35,7 +35,16 @@ if command == state.get("fail"):
         print("sensitive diagnostic: " + os.environ.get("EXTRA", ""), file=sys.stderr)
     sys.exit(1)
 if command == "agent list":
-    result = {"agents": state.get("agents", [])}
+    if state.get("agent_lists"):
+        agents = state["agent_lists"][0]
+        if len(state["agent_lists"]) > 1 or not state.get("repeat_last"):
+            state["agent_lists"].pop(0)
+        pathlib.Path(os.environ["STATE"]).write_text(json.dumps(state))
+        result = {"agents": agents}
+    else:
+        result = {"agents": state.get("agents", [])}
+elif command == "pane current":
+    result = {"pane": state.get("current_pane", {})}
 elif command == "workspace list":
     result = {"workspaces": state.get("workspaces", [])}
 elif command == "tab list":
@@ -787,6 +796,101 @@ class AgentLauncherTests(unittest.TestCase):
         self.run_agent("bob", "-k", "claude", "--preset", "fast", "--dry-run", code=2)
         unknown = self.run_agent("alice", "--preset", "nonexistent", "--dry-run", code=1)
         self.assertIn("unknown Pi preset", unknown.stderr)
+
+    def clear_harness_env(self) -> None:
+        for key in ("PI_SESSION_ID", "PI_CODING_AGENT", "CLAUDE_CODE_SESSION_ID",
+                    "CLAUDE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID"):
+            self.environment.pop(key, None)
+
+    def test_kind_auto_detects_herdr_pane_and_env_and_normalizes_skill_prompt(self) -> None:
+        self.clear_harness_env()
+        self.environment.update(HERDR_ENV="1", HERDR_WORKSPACE_ID="w1", HERDR_PANE_ID="w1:p1")
+        for kind, expected_prompt in (
+            ("pi", "/skill:backlog-implement BL-1"),
+            ("claude", "/backlog-implement BL-1"),
+            ("codex", "$backlog-implement BL-1"),
+        ):
+            with self.subTest(herdr_kind=kind):
+                self.calls.write_text("")
+                self.state.write_text(json.dumps({"current_pane": {"agent": kind}}))
+                self.run_agent("bl-1", "-k", "auto", "-t", "-p", "/skill:backlog-implement BL-1")
+                calls = self.commands()
+                start = next(call for call in calls if call[:2] == ["agent", "start"])
+                prompt = next(call for call in calls if call[:2] == ["agent", "prompt"])
+                self.assertEqual(kind, start[start.index("--kind") + 1])
+                self.assertEqual(expected_prompt, prompt[3])
+
+        # Dry-run resolves from env without contacting Herdr, and enforces Pi-only presets.
+        self.calls.write_text("")
+        self.environment["CLAUDECODE"] = "1"
+        plan = json.loads(self.run_agent(
+            "bl-2", "-k", "auto", "-t", "-p", "/skill:backlog-implement BL-2", "--dry-run",
+        ).stdout)
+        self.assertEqual("claude", plan["argv"][0])
+        self.assertEqual("/backlog-implement BL-2", plan["herdr"]["prompt"])
+        self.assertEqual([], self.commands())
+        preset_err = self.run_agent("bl-2", "-k", "auto", "--preset", "fast", "--dry-run", code=1)
+        self.assertIn("--preset is only supported with -k pi", preset_err.stderr)
+
+        self.clear_harness_env()
+        undetected = self.run_agent("bl-3", "-k", "auto", "--dry-run", code=1)
+        self.assertIn("Cannot detect caller agent kind", undetected.stderr)
+
+    def test_wait_any_wakes_on_first_matching_agent_or_absent_or_timeout(self) -> None:
+        self.environment.update(HERDR_ENV="1", HERDR_WORKSPACE_ID="w1")
+        # Dry-run never contacts Herdr and deduplicates names.
+        dry = json.loads(self.run_agent("--wait-any", "bl-1", "bl-2", "bl-1", "--timeout", "4m", "--dry-run").stdout)
+        self.assertEqual(["bl-1", "bl-2"], dry["wait_any"])
+        self.assertEqual(240, dry["timeout_seconds"])
+        self.assertEqual(["blocked", "done", "idle", "unknown"], dry["until"])
+        self.assertEqual([], self.commands())
+
+        # Wakes on the first poll where any watched agent hits blocked/done or disappears.
+        self.state.write_text(json.dumps({
+            "agent_lists": [
+                [
+                    {"name": "bl-1", "pane_id": "w1:p2", "tab_id": "w1:t2", "agent_status": "working", "focused": False},
+                    {"name": "bl-2", "pane_id": "w1:p3", "tab_id": "w1:t3", "agent_status": "working", "focused": False},
+                ],
+                [
+                    {"name": "bl-1", "pane_id": "w1:p2", "tab_id": "w1:t2", "agent_status": "working", "focused": False},
+                    {"name": "bl-2", "pane_id": "w1:p3", "tab_id": "w1:t3", "agent_status": "blocked", "focused": True},
+                ],
+            ],
+        }))
+        woke = json.loads(self.run_agent("--wait-any", "bl-1", "bl-2", "--timeout", "5s").stdout)["result"]
+        self.assertFalse(woke["timed_out"])
+        self.assertEqual([("bl-2", "blocked", True)],
+                         [(item["name"], item["event"], item["focused"]) for item in woke["matched"]])
+        self.assertEqual("working", woke["agents"]["bl-1"]["agent_status"])
+
+        # Absent watched agent wakes immediately even with a narrow --until filter.
+        self.state.write_text(json.dumps({
+            "agents": [{"name": "bl-1", "pane_id": "w1:p2", "agent_status": "working"}],
+        }))
+        gone = json.loads(self.run_agent("--wait-any", "bl-1", "bl-missing", "--until", "done").stdout)["result"]
+        self.assertEqual([("bl-missing", "absent")], [(item["name"], item["event"]) for item in gone["matched"]])
+        self.assertFalse(gone["agents"]["bl-missing"]["present"])
+
+        # Timeout returns exit 0 with timed_out=True and current snapshots.
+        self.state.write_text(json.dumps({
+            "agents": [{"name": "bl-1", "pane_id": "w1:p2", "agent_status": "working"}],
+        }))
+        timed = json.loads(self.run_agent("--wait-any", "bl-1", "--timeout", "0s").stdout)["result"]
+        self.assertTrue(timed["timed_out"])
+        self.assertEqual([], timed["matched"])
+        self.assertEqual("working", timed["agents"]["bl-1"]["agent_status"])
+
+        # Validation rejects missing names, invalid flags, and --timeout/--until without --wait-any.
+        for bad in (
+            ("--wait-any",),
+            ("--wait-any", "BadName"),
+            ("--wait-any", "bl-1", "-t"),
+            ("bl-1", "--timeout", "5s"),
+            ("bl-1", "--until", "done"),
+        ):
+            with self.subTest(bad=bad):
+                self.run_agent(*bad, code=2)
 
 
 if __name__ == "__main__":

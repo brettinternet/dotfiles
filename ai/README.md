@@ -91,7 +91,7 @@ Blocked commands prompt **Deny / Allow once / Allow for this session**. Session 
 ```sh
 agent alice                           # Pi in this terminal
 agent alice --preset fast             # Pi with a manifest launcher preset
-agent bob -k claude                   # or -k codex
+agent bob -k claude                   # or -k codex, or -k auto (match caller)
 agent alice -- --session-id alice     # native args after --
 agent alice -s down                   # Herdr split
 agent "Auth review" -t                # new tab
@@ -101,6 +101,7 @@ agent alice -t -p 'Review this diff' --close-on-done --retain-for 30m
 agent alice -t -p 'Review this diff' --wait          # until process exits
 agent alice -t -e APPRISE_URLS -n     # dry-run JSON plan
 agent --list | --status alice | --close alice
+agent --wait-any alice bob --timeout 4m              # wait for first state transition or exit
 ```
 
 Use `-p`, not a native prompt arg, with Herdr placement. `--wait` returns 0 on exit; it is not a success code. Ctrl-C detaches; SIGTERM under `--wait` closes the pane. For non-agent commands use `pane`. See `agent --help`.
