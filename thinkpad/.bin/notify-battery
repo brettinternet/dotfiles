@@ -25,6 +25,6 @@ fi
 dunstify -a "$NAME" -u low -i "$ICON" \
   -h string:x-dunst-stack-tag:"$NAME" \
   "Battery: ${CAPACITY}%" \
-  "$(get-progress-string 10 "<b> </b>"  " " $CAPACITY)"
+  "$(get-progress-string 10 "<b> </b>"  " " "$CAPACITY")"
 
 exit 0

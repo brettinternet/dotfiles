@@ -8,13 +8,14 @@ NAME=$(basename "$0")
 APPNAME="clipboard"
 
 # SIGTSTP to freeze process
-ps axf | grep 'greenclip daemon' | grep -v grep | awk '{print $1}' | xargs kill -20
+pkill -STOP -f 'greenclip daemon' || true
 
 # If matching process is running, kill it to renew our timeout
 for PID in $(pidof -x "$NAME"); do
-  if [ $PID != $$ ]; then
+  if [ "$PID" != "$$" ]; then
     # Process is already running, kill group (children too)
-    kill -- -$(ps -o pgid= $PID | grep -o [0-9]*)
+    PGID=$(ps -o pgid= -p "$PID" | tr -d '[:space:]')
+    [ -n "$PGID" ] && kill -- "-$PGID"
   fi
 done
 
@@ -26,7 +27,7 @@ function revert {
   greenclip print ' '
 
   # SIGCONT to unfreeze process
-  ps axf | grep 'greenclip daemon' | grep -v grep | awk '{print $1}' | xargs kill -18
+  pkill -CONT -f 'greenclip daemon' || true
 
   dunstify -a "$APPNAME" -u 'low' \
     -h string:x-dunst-stack-tag:"$NAME" \

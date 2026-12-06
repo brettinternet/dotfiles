@@ -12,7 +12,7 @@ NAME=$(basename "$0")
 SINK=$(pacmd list-sinks | awk '/\* index:/{ print $3 }') || "@DEFAULT_SINK@"
 
 # Change the volume using pulseaudio
-if [[ "$@" = "mute" || "$@" = "toggle" ]]; then
+if [[ "$*" = "mute" || "$*" = "toggle" ]]; then
   pactl set-sink-mute "$SINK" toggle
 else
   pactl set-sink-volume "$SINK" "$@"
@@ -44,10 +44,10 @@ pause () {
 
 handle_action () {
   case "$1" in
-    $DEFAULT_ACTION)
+    "$DEFAULT_ACTION")
       open_controller
       ;;
-    $PAUSE_ACTION)
+    "$PAUSE_ACTION")
       pause
       ;;
   esac
@@ -61,7 +61,7 @@ notify () {
       -h string:x-dunst-stack-tag:"$NAME" \
       "$@"
   )
-  handle_action $ACTION
+  handle_action "$ACTION"
 }
 
 if [[ "$VOLUME" == "0" || "$MUTED" == "yes" ]]; then
@@ -79,7 +79,7 @@ else
 
   notify -i $ICON_VOLUME \
     "Volume: ${VOLUME}%" \
-    "$(get-progress-string 10 "<b> </b>" " " $VOLUME)" &
+    "$(get-progress-string 10 "<b> </b>" " " "$VOLUME")" &
 
   # Play the volume changed sound
   canberra-gtk-play -i audio-volume-change -d "$NAME" &

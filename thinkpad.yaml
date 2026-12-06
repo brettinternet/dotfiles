@@ -10,6 +10,11 @@
     - ~/dev/sandbox
     - ~/Downloads
 
+- clean:
+    - ~/.config
+    - ~/.functions
+    - ~/.bin
+
 - link:
     ~/.config/:
       path: thinkpad/.config/*

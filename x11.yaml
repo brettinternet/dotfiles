@@ -4,6 +4,10 @@
       create: true
       relink: true
 
+- clean:
+    - ~/.config
+    - ~/.functions
+
 - link:
     ~/.xinitrc:
       path: x11/.xinitrc

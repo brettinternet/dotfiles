@@ -3,11 +3,11 @@
 scope() {
   # xrandr
   local XRANDR_SCRIPT="$HOME/.screenlayout/default.sh"
-  if [ -f $XRANDR_SCRIPT ]; then
+  if [ -f "$XRANDR_SCRIPT" ]; then
       # Re-detects available monitors (when external dock displays are no longer present)
       # an alternative to this is to have the xrandr script explicitly turn off other displays
       xrandr --auto
-      /bin/bash -c $XRANDR_SCRIPT
+      /bin/bash -c "$XRANDR_SCRIPT"
   else
       echo "No xrandr script found in .screenlayout"
   fi
@@ -15,7 +15,7 @@ scope() {
   # wallpaper
   local WALLPAPERS_DIR="${MY_WALLPAPERS:-$HOME/.walls}"
   if [ -d "$WALLPAPERS_DIR" ]; then
-      ( feh -q --no-fehbg --randomize --bg-fill $WALLPAPERS_DIR/*.{png,jpg} & ) &>/dev/null
+      ( feh -q --no-fehbg --randomize --bg-fill "$WALLPAPERS_DIR"/*.{png,jpg} & ) &>/dev/null
   fi
 
   nmcli radio wifi on

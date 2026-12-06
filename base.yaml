@@ -10,6 +10,17 @@
     - "~"
     - "~/.config"
     - "~/.config/worktrunk"
+    - "~/.config/mise/conf.d"
+    - "~/.config/yazi"
+    - "~/.config/lazygit"
+    - "~/Library/Application Support/lazygit"
+    - "~/.config/k9s"
+    - "~/.config/k9s/skins"
+    - "~/Library/Application Support/k9s"
+    - "~/Library/Application Support/k9s/skins"
+    - "~/.config/nushell/conf.d"
+    - "~/Library/Application Support/nushell/conf.d"
+    - "~/.ssh/config.d"
     - "~/.functions"
     - "~/.bin"
 
@@ -25,11 +36,11 @@
       if: "command -v dircolors >/dev/null 2>&1"
     ~/.zshrc:
       path: base/.zshrc
-      if: '[ -x "$(command -v zsh)" ]'
+      if: "command -v zsh >/dev/null 2>&1"
       force: true
     ~/.zshenv:
       path: base/.zshenv
-      if: '[ -x "$(command -v zsh)" ]'
+      if: "command -v zsh >/dev/null 2>&1"
     ~/.editorconfig:
       path: base/.editorconfig
     ~/.profile:
@@ -45,27 +56,27 @@
       if: "! command -v nvim >/dev/null 2>&1 && command -v vim >/dev/null 2>&1"
     ~/.tmux.conf:
       path: base/.tmux.conf
-      if: '[ -x "$(command -v tmux)" ]'
+      if: "command -v tmux >/dev/null 2>&1"
     ~/.config/lazygit/config.yml:
       path: base/.config/lazygit/config.yml
       force: true
-      if: '[ "$(uname)" = Linux ] && [ -x "$(command -v lazygit)" ]'
+      if: '[ "$(uname)" = Linux ] && command -v lazygit >/dev/null 2>&1'
     ~/Library/Application Support/lazygit/config.yml:
       path: base/.config/lazygit/config.yml
       force: true
-      if: '[ "$(uname)" = Darwin ] && [ -x "$(command -v lazygit)" ]'
+      if: '[ "$(uname)" = Darwin ] && command -v lazygit >/dev/null 2>&1'
     ~/.config/k9s/config.yaml:
       path: base/.config/k9s/config.yaml
-      if: '[ "$(uname)" = Linux ] && [ -x "$(command -v kubectl)" ]'
+      if: '[ "$(uname)" = Linux ] && command -v kubectl >/dev/null 2>&1'
     ~/.config/k9s/skins/skin.yaml:
       path: base/.config/k9s/skin.yaml
-      if: '[ "$(uname)" = Linux ] && [ -x "$(command -v kubectl)" ]'
+      if: '[ "$(uname)" = Linux ] && command -v kubectl >/dev/null 2>&1'
     ~/Library/Application Support/k9s/config.yaml:
       path: base/.config/k9s/config.yaml
-      if: '[ "$(uname)" = Darwin ] && [ -x "$(command -v kubectl)" ]'
+      if: '[ "$(uname)" = Darwin ] && command -v kubectl >/dev/null 2>&1'
     ~/Library/Application Support/k9s/skins/skin.yaml:
       path: base/.config/k9s/skin.yaml
-      if: '[ "$(uname)" = Darwin ] && [ -x "$(command -v kubectl)" ]'
+      if: '[ "$(uname)" = Darwin ] && command -v kubectl >/dev/null 2>&1'
     ~/.config/nushell/config.nu:
       path: base/nushell/config.nu
       force: true
@@ -74,10 +85,18 @@
       glob: true
       path: base/nushell/conf.d/*
       if: '[ "$(uname)" = Linux ]'
+    ~/Library/Application Support/nushell/config.nu:
+      path: base/nushell/config.nu
+      force: true
+      if: '[ "$(uname)" = Darwin ]'
+    ~/Library/Application Support/nushell/conf.d/:
+      glob: true
+      path: base/nushell/conf.d/*
+      if: '[ "$(uname)" = Darwin ]'
     ~/.config/mise/conf.d/:
       glob: true
       path: base/.config/mise/conf.d/*
-      if: '[ -x "$(command -v mise)" ]'
+      if: "command -v mise >/dev/null 2>&1"
     ~/.config/herdr/config.toml:
       path: base/.config/herdr/config.toml
       backup: true
@@ -88,7 +107,7 @@
       path: base/.config/worktrunk/record-agent-worktree.py
     ~/.config/nvim:
       path: base/.config/nvim
-      if: '[ -x "$(command -v nvim)" ]'
+      if: "command -v nvim >/dev/null 2>&1"
     ~/.config/yazi/init.lua:
       path: base/.config/yazi/init.lua
     ~/.config/yazi/yazi.toml:
@@ -106,7 +125,7 @@
       path: base/.functions/*
     ~/.functions/pacman.sh:
       path: base/platform/pacman.sh
-      if: '[ "$(uname)" = Linux ] && [ -x "$(command -v pacman)" ]'
+      if: '[ "$(uname)" = Linux ] && command -v pacman >/dev/null 2>&1'
     ~/.zshrc.linux:
       path: base/platform/.zshrc.linux
       if: '[ "$(uname)" = Linux ]'
@@ -166,6 +185,10 @@
           echo 'herdr not on PATH; skipping local plugins (mise install herdr)'
           exit 0
         fi
+        if ! command -v jq >/dev/null 2>&1; then
+          echo 'jq not on PATH; skipping herdr plugins'
+          exit 0
+        fi
         if [ ! -d "$HOME/.config/herdr/plugins/config/drovr" ]; then
           env -u HERDR_SOCKET_PATH herdr plugin install "AVGVSTVS96/herdr-drovr" --yes
           echo 'herdr plugin: drovr'
@@ -208,9 +231,9 @@
       description: Install herdr plugins
       stdout: true
       stderr: true
-    # Install plugins at the versions committed in lazy-lock.json. Deliberately
-    # NOT `Lazy! sync`, which silently updates every plugin and rewrites the
-    # lockfile during an unrelated dotfile install. Update with `make update-nvim`.
+    # Install missing Neovim plugins without silently updating existing ones
+    # (deliberately not `Lazy! sync`). Restore from the local lazy-lock.json
+    # when present; update explicitly with `make update-nvim`.
     - command: |
         set -eu
 
@@ -218,11 +241,17 @@
           exit 0
         fi
 
-        nvim --headless \
-          "+lua require('lazy').install({ lockfile = true, wait = true, show = false })" \
-          "+lua require('lazy').restore({ wait = true, show = false })" \
-          +qa
-      description: Install Neovim plugins from lazy-lock.json
+        if [ -f base/.config/nvim/lazy-lock.json ]; then
+          nvim --headless \
+            "+lua require('lazy').install({ lockfile = true, wait = true, show = false })" \
+            "+lua require('lazy').restore({ wait = true, show = false })" \
+            +qa
+        else
+          nvim --headless \
+            "+lua require('lazy').install({ wait = true, show = false })" \
+            +qa
+        fi
+      description: Install Neovim plugins
       stderr: true
     - command: |
         if command -v ya >/dev/null 2>&1; then

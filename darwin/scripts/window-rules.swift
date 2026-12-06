@@ -137,7 +137,7 @@ func notifyFailure(_ message: String) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: tell)
     var arguments = ["--timeout", "10s"]
-    let config = home + "/.dotfiles/tell.yaml"
+    let config = home + "/.dotfiles/noon-tell.yaml"
     if FileManager.default.fileExists(atPath: config) {
         arguments += ["--config", config]
     }

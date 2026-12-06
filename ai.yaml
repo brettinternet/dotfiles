@@ -5,12 +5,15 @@
       relink: true
 - clean:
     - ~/.claude/commands
+    - ~/.claude/hooks
     - ~/.claude/skills
     - ~/.agents/skills
     # Reap the symlinks that predated install-agents before it regenerates them.
     - ~/.claude/agents
+    - ~/.pi/agent
     - ~/.pi/agent/agents
     - ~/.pi/agent/themes
+    - ~/.codex
 - shell:
     - command: ai/.bin/configure-ai-tools
       description: Install the selected AI tools and remove deselected managed tools
@@ -27,7 +30,7 @@
           if ai/.bin/ai-tool-enabled "$name"; then
             if [ ! -x "$source" ]; then
               if [ -L "$destination" ] && [ "$(readlink "$destination")" = "$source" ]; then
-                trash "$destination"
+                unlink "$destination"
               fi
               return 0
             fi
@@ -42,7 +45,7 @@
             mkdir -p "$bin_dir"
             ln -s "$source" "$destination"
           elif [ -L "$destination" ] && [ "$(readlink "$destination")" = "$source" ]; then
-            trash "$destination"
+            unlink "$destination"
           fi
         }
         for name in pi claude codex; do
@@ -74,7 +77,7 @@
         mkdir -p "$HOME/.claude"
         target="$HOME/.claude/settings.json"
         if [ -L "$target" ]; then
-          trash "$target"
+          unlink "$target"
         fi
         if [ -e "$target" ] && [ ! -f "$target" ]; then
           printf 'Claude settings target exists but is not a regular file: %s\n' "$target" >&2
@@ -123,10 +126,18 @@
             echo 'gh not on PATH; skipping external skills'
             exit 0
           fi
+          cleanup_stage() {
+            [ -n "${stage:-}" ] && [ -d "$stage" ] || return 0
+            if command -v trash >/dev/null 2>&1; then
+              trash "$stage"
+            else
+              python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$stage"
+            fi
+          }
           stage="$(mktemp -d "${TMPDIR:-/tmp}/security-audit-skill.XXXXXX")"
+          trap 'cleanup_stage' EXIT HUP INT TERM
           if ! gh api "repos/cloudflare/security-audit-skill/tarball/$rev" > "$stage/skill.tar.gz"; then
             echo 'gh download failed; skipping external skills'
-            trash "$stage"
             exit 0
           fi
           tar -xzf "$stage/skill.tar.gz" -C "$stage" --strip-components=1
@@ -137,7 +148,6 @@
           cp "$stage/LICENSE" "$stage/skills/security-audit/"
           mkdir -p "$(dirname "$skill_src")"
           mv "$stage/skills/security-audit" "$skill_src"
-          trash "$stage"
         fi
         if [ ! -f "$skill_src/agents/openai.yaml" ]; then
           mkdir -p "$skill_src/agents"

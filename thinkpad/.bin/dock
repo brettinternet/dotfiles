@@ -5,8 +5,8 @@
 scope() {
   # xrandr
   local XRANDR_SCRIPT="$HOME/.screenlayout/dock.sh"
-  if [ -f $XRANDR_SCRIPT ]; then
-      /bin/bash -c $XRANDR_SCRIPT
+  if [ -f "$XRANDR_SCRIPT" ]; then
+      /bin/bash -c "$XRANDR_SCRIPT"
   else
       echo "No xrandr script found in .screenlayout"
   fi
@@ -14,7 +14,7 @@ scope() {
   # wallpaper
   local WALLPAPERS_DIR="${MY_WALLPAPERS:-$HOME/.walls}"
   if [ -d "$WALLPAPERS_DIR" ]; then
-      ( feh -q --no-fehbg --randomize --bg-fill $WALLPAPERS_DIR/*.{png,jpg} & ) &>/dev/null
+      ( feh -q --no-fehbg --randomize --bg-fill "$WALLPAPERS_DIR"/*.{png,jpg} & ) &>/dev/null
   fi
 
   nmcli radio wifi off

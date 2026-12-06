@@ -75,11 +75,11 @@ while getopts ":hewcbrpd" opt; do
       )
       if [ -n "$QUERY" ]; then
         ARGS=()
-        DOMAIN=$(echo $QUERY | head -n1 | awk '{print $1;}')
+        DOMAIN=$(echo "$QUERY" | head -n1 | awk '{print $1;}')
         # Custom search if no domain is matched
-        [[ ! $(echo $ELVI | grep -w $DOMAIN) ]] && ARGS+=( 'S' )
+        echo "$ELVI" | grep -qw "$DOMAIN" || ARGS+=( 'S' )
         ARGS+=( "$QUERY" )
-        surfraw -browser=/usr/bin/xdg-open ${ARGS[@]}
+        surfraw -browser=/usr/bin/xdg-open "${ARGS[@]}"
       fi
       exit 0
       ;;

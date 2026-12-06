@@ -7,7 +7,8 @@ STATUS=$(playerctl -p "$PLAYER" status)
 
 [ "${STATUS,,}" != "playing" ] && exit 1
 
-ACTIVE_WINDOW_CLASS=$(xprop -id $(xprop -root _NET_ACTIVE_WINDOW | cut -d ' ' -f 5) | grep WM_CLASS | cut -d'"' -f2)
+ACTIVE_WINDOW_ID=$(xprop -root _NET_ACTIVE_WINDOW | cut -d ' ' -f 5)
+ACTIVE_WINDOW_CLASS=$(xprop -id "$ACTIVE_WINDOW_ID" | grep WM_CLASS | cut -d'"' -f2)
 [ "$ACTIVE_WINDOW_CLASS" = "$PLAYER" ] && exit 0
 
 
@@ -34,6 +35,6 @@ ACTION=$(
 
 case "$ACTION" in
   "default")
-    open_player $TRACK_ID
+    open_player "$TRACK_ID"
     ;;
 esac
