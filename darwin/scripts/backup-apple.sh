@@ -8,13 +8,19 @@ set -euo pipefail
 BACKUP_DIR="$HOME/Documents/backup"
 TIMESTAMP=$(date +%Y-%m-%d_%H%M%S)
 DEST="$BACKUP_DIR/$TIMESTAMP"
+NOTES_SRC="$HOME/Library/Group Containers/group.com.apple.notes"
+JOURNAL_SRC="$HOME/Library/Containers/com.apple.journal/Data/Library"
+
+if [ ! -d "$NOTES_SRC" ] && [ ! -d "$JOURNAL_SRC" ]; then
+  echo "✗ Neither Notes nor Journal source found; skipping backup and pruning" >&2
+  exit 1
+fi
 
 mkdir -p "$DEST"
 
 echo "Backing up to $DEST..."
 
 # Apple Notes
-NOTES_SRC="$HOME/Library/Group Containers/group.com.apple.notes"
 if [ -d "$NOTES_SRC" ]; then
   rsync -a --exclude='*.lock' "$NOTES_SRC/" "$DEST/notes/"
   echo "✓ Notes"
@@ -23,7 +29,6 @@ else
 fi
 
 # Apple Journal
-JOURNAL_SRC="$HOME/Library/Containers/com.apple.journal/Data/Library"
 if [ -d "$JOURNAL_SRC" ]; then
   rsync -a "$JOURNAL_SRC/" "$DEST/journal/"
   echo "✓ Journal"

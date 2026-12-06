@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import plistlib
 import re
 import sys
 import tomllib
@@ -31,36 +30,6 @@ def ghostty_theme(palette: dict) -> bytes:
     ]
     lines.extend(f"palette = {index}={ansi[str(index)]}" for index in range(16))
     return ("\n".join(lines) + "\n").encode()
-
-
-def iterm_color(value: str) -> dict:
-    red, green, blue = (int(value[index : index + 2], 16) / 255 for index in (1, 3, 5))
-    return {
-        "Alpha Component": 1.0,
-        "Blue Component": blue,
-        "Color Space": "sRGB",
-        "Green Component": green,
-        "Red Component": red,
-    }
-
-
-def iterm_theme(palette: dict) -> bytes:
-    semantic = palette["semantic"]
-    ansi = palette["ansi"]
-    colors = {f"Ansi {index} Color": iterm_color(ansi[str(index)]) for index in range(16)}
-    colors.update(
-        {
-            "Background Color": iterm_color(semantic["background"]),
-            "Bold Color": iterm_color(semantic["textActive"]),
-            "Cursor Color": iterm_color(semantic["accent"]),
-            "Cursor Guide Color": iterm_color(semantic["surfaceBorder"]),
-            "Cursor Text Color": iterm_color(semantic["textOnAccent"]),
-            "Foreground Color": iterm_color(semantic["foreground"]),
-            "Selected Text Color": iterm_color(semantic["textActive"]),
-            "Selection Color": iterm_color(semantic["surfaceSelection"]),
-        }
-    )
-    return plistlib.dumps(colors, fmt=plistlib.FMT_XML, sort_keys=False)
 
 
 def nvim_palette(palette: dict) -> bytes:
@@ -187,7 +156,6 @@ return c
 def outputs(palette: dict) -> dict[Path, bytes]:
     return {
         ROOT / "darwin/.config/ghostty/themes/kaile": ghostty_theme(palette),
-        ROOT / "darwin/iterm2-themes/kaile.itermcolors": iterm_theme(palette),
         ROOT / "base/.config/nvim/lua/astrotheme/palettes/kaile.lua": nvim_palette(palette),
     }
 

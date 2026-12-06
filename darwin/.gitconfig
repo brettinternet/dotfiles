@@ -1,19 +1,19 @@
 [core]
-  editor = nvim
+	editor = nvim
 	excludesFile = ~/.gitignore
 
 [user]
-  name = brett
-  email = 20871604+brettinternet@users.noreply.github.com
+	name = brett
+	email = 20871604+brettinternet@users.noreply.github.com
 
 [pull]
-  rebase = true
+	rebase = true
 
 [diff]
-  tool = nvimdiff
+	tool = nvimdiff
 
 [difftool "nvimdiff"]
-  cmd = nvim -d -c \"set notermguicolors\" -c \"colorscheme default\" \"$LOCAL\" \"$REMOTE\"
+	cmd = nvim -d -c \"set notermguicolors\" -c \"colorscheme default\" \"$LOCAL\" \"$REMOTE\"
 
 [alias]
 	graph = log --graph --all --format='%h %s%n        (%an, %ar)%d' --abbrev-commit

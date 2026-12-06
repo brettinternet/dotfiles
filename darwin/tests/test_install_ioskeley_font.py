@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -53,7 +54,9 @@ class FontInstallTests(unittest.TestCase):
             self.archive(Path(command[-1]) / module.ASSET)
             return subprocess.CompletedProcess(command, 0)
 
-        with patch.object(module.subprocess, "run", side_effect=run), patch.object(module.Path, "home", return_value=self.home):
+        with patch.object(module.shutil, "which", return_value="/usr/local/bin/gh"), \
+                patch.object(module.subprocess, "run", side_effect=run), \
+                patch.object(module.Path, "home", return_value=self.home):
             module.main()
         fonts = self.home / "Library/Fonts"
         self.assertEqual({p.name: p.read_bytes() for p in fonts.iterdir()}, {
@@ -70,12 +73,34 @@ class FontInstallTests(unittest.TestCase):
             module.main()
         run.assert_called_once()
 
+    def test_falls_back_to_direct_download_when_gh_is_missing(self):
+        archive = self.home / module.ASSET
+        self.archive(archive)
+        payload = archive.read_bytes()
+
+        with patch.object(module.shutil, "which", return_value=None), \
+                patch.object(module.subprocess, "run", return_value=self.report()) as run, \
+                patch.object(module.urllib.request, "urlopen", return_value=io.BytesIO(payload)) as urlopen, \
+                patch.object(module.Path, "home", return_value=self.home):
+            module.main()
+
+        run.assert_called_once()
+        urlopen.assert_called_once_with(module.RELEASE_URL, timeout=60)
+        fonts = self.home / "Library/Fonts"
+        self.assertEqual({p.name: p.read_bytes() for p in fonts.iterdir()}, {
+            "IoskeleyMonoTerm-Regular.ttf": b"regular",
+            "IoskeleyMonoTerm-Bold.ttf": b"bold",
+        })
+
     def test_inventory_or_download_failure_does_not_install(self):
         for results in (
             [subprocess.CalledProcessError(1, "system_profiler")],
             [self.report(), subprocess.CalledProcessError(1, "gh")],
         ):
-            with self.subTest(results=results), patch.object(module.subprocess, "run", side_effect=results), patch.object(module.Path, "home", return_value=self.home):
+            with self.subTest(results=results), \
+                    patch.object(module.shutil, "which", return_value="/usr/local/bin/gh"), \
+                    patch.object(module.subprocess, "run", side_effect=results), \
+                    patch.object(module.Path, "home", return_value=self.home):
                 with self.assertRaises(subprocess.CalledProcessError):
                     module.main()
                 self.assertFalse((self.home / "Library").exists())

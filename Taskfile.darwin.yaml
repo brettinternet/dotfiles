@@ -65,4 +65,6 @@ tasks:
 
   undo-escape:
     desc: Undo the capslock -> escape remap
-    cmd: hidutil property --set '{"UserKeyMapping":[]}'
+    cmds:
+      - launchctl bootout "gui/$(id -u)/local.capslock-to-escape" 2>/dev/null || true
+      - hidutil property --set '{"UserKeyMapping":[]}'

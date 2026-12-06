@@ -357,10 +357,6 @@ function playPauseMedia()
     end
   end
 
-  if lastPausedMedia == "spotify" then
-    return openSpotifyAndPlay()
-  end
-
   return openSpotifyAndPlay()
 end
 
@@ -394,6 +390,7 @@ end
 hs.hotkey.bind(nil, "f20", nil, playOrPauseSpotify, longPressSpotify)
 
 -- Change audio output
+local toggleAudioOutputAlertID = nil
 local function toggleAudioOutput()
   local current = hs.audiodevice.defaultOutputDevice()
   local speakers = hs.audiodevice.findOutputByName("Stone Pro Audio")
@@ -402,7 +399,11 @@ local function toggleAudioOutput()
   if toggleAudioOutputAlertID then
     hs.alert.closeSpecific(toggleAudioOutputAlertID)
   end
-  if current:name() == speakers:name() then
+  if not (speakers and headphones) then
+    toggleAudioOutputAlertID = hs.alert.show("Audio output device unavailable")
+    return
+  end
+  if current and current:name() == speakers:name() then
     headphones:setDefaultOutputDevice()
     toggleAudioOutputAlertID = hs.alert.show(headphones:name())
   else
@@ -547,7 +548,7 @@ function openDisposableBrowserWindow(browser, url)
       var browser = Application('%s');
       var windowId = '%s';
       for (win of browser.windows()) {
-        if (win.id() === windowId) {
+        if (String(win.id()) === windowId) {
           win.close();
           return;
         }

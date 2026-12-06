@@ -1,4 +1,5 @@
 # CLI
+brew "qrencode"
 brew "wireguard-tools"
 
 # GUI
@@ -18,4 +19,3 @@ mas "Bitwarden", id: 1352778147 # Safari support
 mas "Home Assistant", id: 1099568401
 mas "uBlock Origin Lite", id: 6745342698
 mas "Windows App", id: 1295203466 # Microsoft Remote Desktop
-mas "Xcode", id: 497799835
