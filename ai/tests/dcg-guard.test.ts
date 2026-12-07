@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   applyUserApproval,
   type GitOwnership,
+  guardedShellCall,
   isLinkedGitCheckout,
   localBashIntegrityDecision,
   localDestructiveTargetDecision,
@@ -1021,5 +1022,35 @@ describe("dcg user approval", () => {
 
     expect(decision).toEqual(blocked);
     expect(prompted).toBe(false);
+  });
+
+  test("guards herdr_job start commands and cwd while ignoring non-start actions", () => {
+    expect(guardedShellCall("herdr_job", { action: "status" })).toBeNull();
+    expect(guardedShellCall("herdr_job", { action: "read", id: "abc123" })).toBeNull();
+    expect(guardedShellCall("herdr_job", { action: "stop", id: "abc123" })).toBeNull();
+
+    const sessionRoot = process.cwd();
+    const safe = guardedShellCall("herdr_job", {
+      action: "start",
+      command: "bun dev",
+      cwd: sessionRoot,
+    });
+    expect(safe).not.toBeNull();
+    expect(localBashIntegrityDecision(safe!.integrityInput, sessionRoot).deny).toBe(false);
+
+    const escapedCwd = guardedShellCall("herdr_job", {
+      action: "start",
+      command: "ls",
+      cwd: "/etc",
+    });
+    expect(escapedCwd).not.toBeNull();
+    expect(localBashIntegrityDecision(escapedCwd!.integrityInput, sessionRoot).deny).toBe(true);
+
+    const destructive = guardedShellCall("herdr_job", {
+      action: "start",
+      command: "rm -rf $target",
+    });
+    expect(destructive).not.toBeNull();
+    expect(localDestructiveTargetDecision(destructive!.command).deny).toBe(true);
   });
 });

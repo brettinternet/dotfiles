@@ -1362,6 +1362,27 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE) {
   };
 }
 
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+export function guardedShellCall(
+  toolName: string,
+  input: Record<string, unknown> | undefined,
+): { command: string; integrityInput: Record<string, unknown> | undefined } | null {
+  if (toolName === "bash") {
+    return { command: String(input?.command ?? ""), integrityInput: input };
+  }
+  if (toolName === "herdr_job") {
+    if (input?.action !== "start") return null;
+    const command = typeof input.command === "string" ? input.command : "";
+    const jobCwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : undefined;
+    const checkedCommand = jobCwd ? `cd ${shellSingleQuote(jobCwd)} && ${command}` : command;
+    return { command, integrityInput: { command: checkedCommand } };
+  }
+  return null;
+}
+
 export default function dcgGuard(pi: ExtensionAPI): void {
   const directoryAccess = registerDirectoryAccess(pi);
   const ownership: GitOwnership = {
@@ -1377,16 +1398,17 @@ export default function dcgGuard(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_call", async (event, ctx) => {
-    if (event.toolName !== "bash") return;
+    const guarded = guardedShellCall(event.toolName, event.input);
+    if (!guarded) return;
     let decision: Decision;
     try {
-      decision = await directoryAccess(event.input, ctx);
+      decision = await directoryAccess(guarded.integrityInput, ctx);
     } catch (error) {
       return { block: true, reason: `Blocked because directory access state is invalid: ${String(error)}` };
     }
     if (decision.deny) return { block: true, reason: decision.reason };
 
-    const command = String(event.input?.command ?? "");
+    const command = guarded.command;
     const refreshedOwnership = WORKTREE_LIFECYCLE_COMMAND.test(command);
     if (refreshedOwnership) await refreshGitOwnership(ownership, ctx.cwd, ctx.sessionManager.getSessionId());
     decision = localDestructiveTargetDecision(command);
