@@ -73,7 +73,7 @@ While any worker is active:
 Deliver ready workers **one at a time per repository** from the surviving primary checkout following `backlog-source-workflow`'s delivery modes, with these supervisor specifics:
 
 - **`merge` mode:**
-  - If `wt merge` stops on a rebase conflict or `pre-merge` failure, it leaves the state open in `<worktree>`: prompt the still-open worker pane to resolve, re-verify, and commit (up to 2 tries), then retry `wt merge --branch <branch>`.
+  - If `wt merge` stops on a rebase conflict or `pre-merge` failure, it leaves the state open in `<worktree>`: prompt the still-open worker pane to resolve, re-verify, and commit (up to 2 tries), then retry `wt merge --branch <branch> --no-squash --no-ff --format=json` (matching the delivery command).
   - Only **after** the commits land on `<base>`, mark the item done (`bl done <ID> --session <S_w> --if-version <V> --json` or provider equivalent) so `blocked_by` dependents immediately branch from merged code.
   - Confirm worktree removal and close the unfocused pane (`agent --close <live-name>`).
 - **`pr` mode (authorized by this command's documented flow):**
