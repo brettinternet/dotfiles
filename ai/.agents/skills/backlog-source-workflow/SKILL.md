@@ -22,3 +22,17 @@ When a command works a PR without claiming its item (PR follow-up, review), reco
 When refining an item, preserve product intent and stable IDs. Record a bounded next action, observable acceptance, affected surfaces, and genuine dependencies. Split only independently deliverable work; keep tightly coupled steps together.
 
 When unblocking, investigate repository and provider evidence before asking the user. Preserve a blocker only for a real decision, external action, unavailable capability, or unresolved dependency. Record the answer or objective unblock condition where the next agent will find it.
+
+## Delivery Modes
+
+When a command supports `--delivery auto|merge|pr|branch` (default `auto`), resolve delivery per target repository before integrating:
+
+- Honor explicit `--delivery merge|pr|branch` (or explicit request wording).
+- Under `auto`, choose without prompting when signals are clear: inspect repo instructions (`AGENTS.md`, `CONTRIBUTING.md`, `.config/wt.toml`) and, when a GitHub remote exists, check default-branch rulesets (`gh api repos/{owner}/{repo}/rules/branches/{default}`), classic protection (`gh api repos/{owner}/{repo}/branches/{default}/protection`), and owner type (`gh repo view --json owner,defaultBranchRef`).
+  - Select **`pr`** when default-branch rulesets or branch protection are active, when repo instructions specify a PR workflow, or when the repo is organization-owned (`Organization`) without explicit local-merge instructions.
+  - Select **`merge`** when the default branch is unprotected and the repo is personal-owned (`User`) or local-only (or repo instructions specify local merges).
+  - Ask once via `ask_user_question` only when genuinely ambiguous (such as an offline/failed protection check on a non-personal repo or conflicting repo rules).
+- Execute the resolved mode from the surviving primary checkout:
+  - **`merge`:** check primary checkout cleanliness (never discard unrelated user edits; commit tracked `backlog/` updates for delivered items if needed per repo workflow), run `mise exec worktrunk -- wt merge --branch <branch> --no-squash --format=json` (use squash only if repo policy requires it; if `<base>` advanced since branch creation and there is no `pre-merge` test hook, verify tests pass on the rebased tip before fast-forwarding `<base>`). Only after commits land on `<base>`, record verification and mark the item complete, then confirm the verified worktree is removed (`mise exec worktrunk -- wt remove <branch> --foreground --format=json` if still present).
+  - **`pr`** (only when authorized by the command's documented flow or explicit user instruction): push `<branch>` (`git -C <worktree> push -u origin <branch>`), open or update the PR (`gh pr create`) referencing the item ID, summary, and verification, record the PR link and handoff in the authoritative provider, move to review status if configured, and release the claim without marking `done` unless repo policy says so. Remove the verified pushed worktree (`mise exec worktrunk -- wt remove <branch> --foreground --format=json`).
+  - **`branch`:** confirm clean, verified commits on `<branch>`, record handoff in the authoritative provider, release the claim without marking `done`, and retain the branch and worktree.

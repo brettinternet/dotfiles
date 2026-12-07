@@ -23,13 +23,7 @@ For any open `in-progress` (`category:active`) item in scope that is **not** one
 
 ## Delivery Mode
 
-Resolve delivery per target repository before dispatching workers and announce the chosen mode:
-- Honor explicit `--delivery merge|pr|branch` (or explicit request wording).
-- Under `--delivery auto`, choose automatically without prompting when signals are clear (invoking `backlog-supervise` explicitly authorizes pushing each worker's feature branch and opening its PR when `pr` mode is selected):
-  - Inspect repo instructions (`AGENTS.md`, `CONTRIBUTING.md`, `.config/wt.toml`) and, when a GitHub remote exists, check default-branch rulesets (`gh api repos/{owner}/{repo}/rules/branches/{default}`), classic protection (`gh api repos/{owner}/{repo}/branches/{default}/protection`), and owner type (`gh repo view --json owner,defaultBranchRef`).
-  - Select **`pr`** when default-branch rulesets or branch protection are active, when repo instructions specify a PR workflow, or when the repo is organization-owned (`Organization`) without explicit local-merge instructions.
-  - Select **`merge`** when the default branch is unprotected and the repo is personal-owned (`User`) or local-only (or repo instructions specify local merges).
-  - Ask once via `ask_user_question` only when genuinely ambiguous (such as an offline/failed protection check on a non-personal repo or conflicting repo rules).
+Resolve `--delivery auto|merge|pr|branch` (default `auto`) per target repository before dispatching workers using `backlog-source-workflow` and announce the chosen mode. Invoking `backlog-supervise` explicitly authorizes pushing each worker's feature branch and opening its PR when `pr` mode is selected.
 
 **Split of ownership:** you own worktree creation (`agent-creation.json` receipts), per-worker claims and background lease keepalives, serialized delivery, `bl done` in `merge` mode, worktree removal from the surviving primary checkout, and pane closure. Workers stay jailed to their worktree and stop after clean, verified commits and a handoff.
 
@@ -76,22 +70,17 @@ While any worker is active:
 
 ## Serialized Delivery and Cleanup
 
-Deliver ready workers **one at a time per repository** from the surviving primary checkout:
+Deliver ready workers **one at a time per repository** from the surviving primary checkout following `backlog-source-workflow`'s delivery modes, with these supervisor specifics:
 
 - **`merge` mode:**
-  1. Check primary checkout cleanliness. Native `bl` writes update `backlog/` in the primary checkout; never discard unrelated user edits. If `backlog/` is Git-tracked and modified by the supervised items, commit only those item paths per repo workflow (e.g. `docs(backlog): ...`) so the primary tree stays clean for merge.
-  2. Run `mise exec worktrunk -- wt merge --branch <branch> --no-squash --format=json` (use squash only if the repo requires squash merges). If `<base>` advanced since branch creation and the repo has no `wt` `pre-merge` test hook, verify tests pass on the rebased tip before fast-forwarding `<base>`.
-  3. If `wt merge` stops on a rebase conflict or `pre-merge` failure, it leaves the state open in `<worktree>`: prompt the still-open worker pane to resolve, re-verify, and commit (up to 2 tries), then retry `wt merge --branch <branch>`.
-  4. Only **after** the commits land on `<base>`, mark the item done (`bl done <ID> --session <S_w> --if-version <V> --json` or provider equivalent) so `blocked_by` dependents immediately branch from merged code.
-  5. Confirm the worktree is removed (`mise exec worktrunk -- wt remove <branch> --foreground --format=json` if still present) and close the unfocused pane (`agent --close <live-name>`).
-
+  - If `wt merge` stops on a rebase conflict or `pre-merge` failure, it leaves the state open in `<worktree>`: prompt the still-open worker pane to resolve, re-verify, and commit (up to 2 tries), then retry `wt merge --branch <branch>`.
+  - Only **after** the commits land on `<base>`, mark the item done (`bl done <ID> --session <S_w> --if-version <V> --json` or provider equivalent) so `blocked_by` dependents immediately branch from merged code.
+  - Confirm worktree removal and close the unfocused pane (`agent --close <live-name>`).
 - **`pr` mode (authorized by this command's documented flow):**
-  1. Push `<branch>` (`git -C <worktree> push -u origin <branch>`) and open or update the PR (`gh pr create`) referencing the item ID, summary, and verification.
-  2. Record the PR link/handoff in the provider, move to review status if configured, and release the claim (`bl release <ID> --session <S_w> --json`). Do **not** mark `done` before the PR merges unless repo policy says so; leave `blocked_by` dependents gated rather than branching off unmerged code unless the user requests stacked PRs.
-  3. Remove the verified pushed worktree (`mise exec worktrunk -- wt remove <branch> --foreground --format=json`) and close the unfocused pane (`agent --close <live-name>`).
-
+  - Push, open/update the PR, record the PR link/handoff, and release the claim (`bl release <ID> --session <S_w> --json`) without marking `done` before merge unless repo policy says so; leave `blocked_by` dependents gated rather than branching off unmerged code unless the user requests stacked PRs.
+  - Remove the verified pushed worktree and close the unfocused pane (`agent --close <live-name>`).
 - **`branch` mode:**
-  1. Confirm clean committed `<branch>`, record handoff, release the claim without marking `done`, close the unfocused pane, and retain the branch/worktree.
+  - Confirm clean committed `<branch>`, record handoff, release the claim without marking `done`, close the unfocused pane, and retain the branch/worktree.
 
 ## Finish
 
