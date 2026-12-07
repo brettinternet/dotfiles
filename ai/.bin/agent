@@ -50,7 +50,7 @@ from herdr_launch import HerdrError, herdr_client, placed_pane
 
 KINDS = ("pi", "claude", "codex")
 KIND_CHOICES = (*KINDS, "auto")
-WAIT_STATES = ("idle", "working", "blocked", "done", "unknown")
+WAIT_STATES = ("idle", "working", "blocked", "done", "unknown", "absent")
 WAIT_ANY_DEFAULT_STATES = ("blocked", "done", "idle", "unknown")
 LIVE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 DEFAULT_STARTUP_TIMEOUT = 30
@@ -151,7 +151,9 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
     herdr.add_argument("--timeout", metavar="DURATION",
                        help="maximum time for --wait-any, e.g. 4m; integer s/m/h (default: wait indefinitely)")
     herdr.add_argument("--until", action="append", choices=WAIT_STATES, default=[],
-                       help="state to wake --wait-any; repeatable (default: blocked, done, idle, unknown)")
+                       help="state to wake --wait-any; repeatable (default: blocked, done, idle, unknown; absent always wakes)")
+    herdr.add_argument("--exit-on-timeout", action="store_true",
+                       help="with --wait-any, exit 124 instead of 0 when --timeout expires without a match")
     herdr.add_argument("-p", "--prompt", metavar="TEXT",
                        help="submit TEXT once the agent is ready; leading /skill:NAME adapts for claude and codex")
     herdr.add_argument("--startup-timeout", type=int, metavar="SECONDS",
@@ -167,10 +169,10 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
     native = raw[boundary + 1:]
 
     if args.wait_any:
-        allowed = {"--wait-any", "--timeout", "--until", "--herdr-session", "-n", "--dry-run", "-C", "--cwd"}
+        allowed = {"--wait-any", "--timeout", "--until", "--exit-on-timeout", "--herdr-session", "-n", "--dry-run", "-C", "--cwd"}
         supplied = {word.split("=", 1)[0] for word in raw[:boundary] if word.startswith("-")}
         if supplied - allowed or native:
-            parser.error("--wait-any accepts only --timeout, --until, --herdr-session, --dry-run, --cwd, and NAME...")
+            parser.error("--wait-any accepts only --timeout, --until, --exit-on-timeout, --herdr-session, --dry-run, --cwd, and NAME...")
         if not args.names:
             parser.error("at least one NAME is required with --wait-any")
         for name in args.names:
@@ -189,8 +191,8 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
             parser.error("Herdr session must not be blank")
         return args, native
 
-    if args.timeout is not None or args.until:
-        parser.error("--timeout and --until require --wait-any")
+    if args.timeout is not None or args.until or args.exit_on_timeout:
+        parser.error("--timeout, --until, and --exit-on-timeout require --wait-any")
     if args.list and args.names:
         parser.error("--list does not accept NAME")
     if not args.list:
@@ -605,16 +607,17 @@ AGENT_SUMMARY_KEYS = (
 )
 
 
-def wait_any(args: argparse.Namespace) -> None:
+def wait_any(args: argparse.Namespace) -> int:
     if args.dry_run:
         print(json.dumps({
             "dry_run": True,
             "wait_any": args.names,
             "until": args.until,
             "timeout_seconds": args.timeout,
+            "exit_on_timeout": args.exit_on_timeout,
             "session": args.herdr_session or "inherited",
         }))
-        return
+        return 0
     h = herdr_client(args)
     targets = set(args.until)
     interval = poll_interval()
@@ -650,12 +653,12 @@ def wait_any(args: argparse.Namespace) -> None:
                 matched.append({"event": status, **summary})
         if matched:
             print(json.dumps({"result": {"matched": matched, "agents": summaries, "timed_out": False}}), flush=True)
-            return
+            return 0
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 print(json.dumps({"result": {"matched": [], "agents": summaries, "timed_out": True}}), flush=True)
-                return
+                return 124 if args.exit_on_timeout else 0
             time.sleep(min(interval, max(0.01, remaining)))
         else:
             time.sleep(interval)
@@ -665,8 +668,7 @@ def main() -> int:
     args, native = arguments()
     try:
         if args.wait_any:
-            wait_any(args)
-            return 0
+            return wait_any(args)
         if args.status:
             if args.dry_run:
                 print(json.dumps({"dry_run": True, "status": args.name, "session": args.herdr_session or "inherited"}))

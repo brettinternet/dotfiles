@@ -102,6 +102,8 @@ agent alice -t -p 'Review this diff' --wait          # until process exits
 agent alice -t -e APPRISE_URLS -n     # dry-run JSON plan
 agent --list | --status alice | --close alice
 agent --wait-any alice bob --timeout 4m              # wait for first state transition or exit
+agent --wait-any alice --until absent                # wait strictly until alice exits/closes
+agent --wait-any alice bob --timeout 0s --exit-on-timeout  # poll once; exit 124 if still working
 ```
 
 Use `-p`, not a native prompt arg, with Herdr placement. `--wait` returns 0 on exit; it is not a success code. Ctrl-C detaches; SIGTERM under `--wait` closes the pane. For non-agent commands use `pane`. See `agent --help`.

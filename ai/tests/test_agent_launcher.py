@@ -872,7 +872,19 @@ class AgentLauncherTests(unittest.TestCase):
         self.assertEqual([("bl-missing", "absent")], [(item["name"], item["event"]) for item in gone["matched"]])
         self.assertFalse(gone["agents"]["bl-missing"]["present"])
 
-        # Timeout returns exit 0 with timed_out=True and current snapshots.
+        # --until absent ignores active/settled/blocked states and wakes only when the agent disappears.
+        self.state.write_text(json.dumps({
+            "agent_lists": [
+                [{"name": "bl-1", "pane_id": "w1:p2", "agent_status": "idle"}],
+                [{"name": "bl-1", "pane_id": "w1:p2", "agent_status": "blocked"}],
+                [],
+            ],
+        }))
+        absent = json.loads(self.run_agent("--wait-any", "bl-1", "--until", "absent", "--timeout", "5s").stdout)["result"]
+        self.assertFalse(absent["timed_out"])
+        self.assertEqual([("bl-1", "absent")], [(item["name"], item["event"]) for item in absent["matched"]])
+
+        # Timeout returns exit 0 by default, or exit 124 with --exit-on-timeout (for shell/until conditions).
         self.state.write_text(json.dumps({
             "agents": [{"name": "bl-1", "pane_id": "w1:p2", "agent_status": "working"}],
         }))
@@ -880,14 +892,19 @@ class AgentLauncherTests(unittest.TestCase):
         self.assertTrue(timed["timed_out"])
         self.assertEqual([], timed["matched"])
         self.assertEqual("working", timed["agents"]["bl-1"]["agent_status"])
+        timed_err = json.loads(
+            self.run_agent("--wait-any", "bl-1", "--timeout", "0s", "--exit-on-timeout", code=124).stdout
+        )["result"]
+        self.assertTrue(timed_err["timed_out"])
 
-        # Validation rejects missing names, invalid flags, and --timeout/--until without --wait-any.
+        # Validation rejects missing names, invalid flags, and --wait-any-only flags without --wait-any.
         for bad in (
             ("--wait-any",),
             ("--wait-any", "BadName"),
             ("--wait-any", "bl-1", "-t"),
             ("bl-1", "--timeout", "5s"),
             ("bl-1", "--until", "done"),
+            ("bl-1", "--exit-on-timeout"),
         ):
             with self.subTest(bad=bad):
                 self.run_agent(*bad, code=2)
