@@ -114,8 +114,6 @@
       path: base/.config/yazi/yazi.toml
     ~/.config/yazi/theme.toml:
       path: base/.config/yazi/theme.toml
-    ~/.config/yazi/package.toml:
-      path: base/.config/yazi/package.toml
     ~/.bin/:
       glob: true
       path: base/.bin/*
@@ -255,9 +253,19 @@
       stderr: true
     - command: |
         if command -v ya >/dev/null 2>&1; then
-          ya pkg install
+          yazi_config="${YAZI_CONFIG_HOME:-$HOME/.config/yazi}"
+          if ! ya pkg list | grep -Fq "yazi-rs/plugins:git"; then
+            if [ ! -e "$yazi_config/package.toml" ] && [ -d "$yazi_config/plugins/git.yazi" ]; then
+              printf '[[plugin.deps]]\nuse = "yazi-rs/plugins:git"\n' >> "$yazi_config/package.toml"
+              ya pkg install --discard
+            else
+              ya pkg add yazi-rs/plugins:git
+            fi
+          elif [ ! -d "$yazi_config/plugins/git.yazi" ]; then
+            ya pkg install
+          fi
         fi
-      description: Install Yazi plugins from package.toml
+      description: Install Yazi plugins
       stderr: true
     - command: |
         set -eu
