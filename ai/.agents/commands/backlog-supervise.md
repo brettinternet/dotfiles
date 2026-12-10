@@ -1,6 +1,6 @@
 ---
 description: Supervise parallel Herdr agents implementing backlog items in worktrees
-argument-hint: '[backlog-source|remote-ref]... [item selectors] [--parallel N] [--delivery auto|merge|pr|branch] [--tab-group auto|item|shared] [--kind auto|pi|claude|codex] [--watch]'
+argument-hint: '[backlog-source|remote-ref]... [item selectors] [--parallel N] [--delivery auto|merge|pr|branch] [--tab-group auto|item|shared] [--kind auto|pi|claude|codex] [--wait|--watch]'
 ---
 
 Orchestrate parallel coding agents in Herdr to work through `$ARGUMENTS`, confining each worker's context to one item in its own Git worktree while you own scheduling, supervision, integration, and cleanup.
@@ -11,7 +11,7 @@ Verify you are inside Herdr (`test "${HERDR_ENV:-}" = 1`). If not, stop and say 
 
 Parse `$ARGUMENTS` using `backlog-source-workflow`:
 - **Sources and selectors:** accept one or more backlog sources (preserving explicit source priority order), `bl --workspace NAME`, loose Markdown, GitHub Issues, or Linear, plus optional item selectors. When explicit item IDs are supplied, work only those items; respect `blocked_by` edges among them, and stop or ask if a selected item depends on an incomplete item outside the explicit list rather than silently expanding scope. Without item selectors, work through all open eligible items, skipping `draft`/`backlog`-category items unless explicitly named by ID.
-- **Options:** `--parallel N` (default `3`), `--delivery auto|merge|pr|branch` (default `auto`), `--tab-group auto|item|shared` (default `auto`), `--kind auto|pi|claude|codex` (default `auto`), `--watch` (keep waiting for newly added or externally unblocked items once the current queue drains).
+- **Options:** `--parallel N` (default `3`), `--delivery auto|merge|pr|branch` (default `auto`), `--tab-group auto|item|shared` (default `auto`), `--kind auto|pi|claude|codex` (default `auto`), `--wait` (if nothing is ready on startup, wait without busy-polling until ready work appears, drain that wave, then exit—pairs with `/loop` for fresh sessions between waves with zero idle LLM turns), `--watch` (continuously wait for newly added or externally unblocked items both on startup and after each wave drains until interrupted; takes precedence over `--wait`).
 
 Before spawning anything, reconcile existing state: check `~/.local/state/backlog-supervise.json` (if present), `agent --list`, `mise exec worktrunk -- wt list --format=json`, and active items/claims (`bl ls 'category:active' --json`, `bl ls 'is:claimed' --json`, or provider equivalent). Adopt any live workers and verified worktrees from an earlier or compacted pass rather than spawning duplicates.
 
@@ -29,7 +29,7 @@ Resolve `--delivery auto|merge|pr|branch` (default `auto`) per target repository
 
 ## Dispatch and Layout
 
-Read the full dependency graph (`bl next -n 0 --json` for `bl` sources, adding `--explain` when per-item exclusion reasons are needed; provider graph otherwise) and dynamically fill up to `--parallel N` slots as workers finish—do not wait for full wave barriers. Use `data.summary` (`readyUnclaimed`, `activeClaims`, `blockedByInFlight`, `blockedExternally`) to distinguish in-flight work from settled/blocked states, and under `--workspace NAME` read `data.projects[].root` to locate each local repo's primary checkout. Prefer ready unclaimed items that unblock downstream work and touch disjoint file areas (`files`, paths, labels) relative to active workers.
+Read the full dependency graph (`bl next -n 0 --json` for `bl` sources, adding `--explain` when per-item exclusion reasons are needed; provider graph otherwise) and dynamically fill up to `--parallel N` slots as workers finish—do not wait for full wave barriers. Use `data.summary` (`readyUnclaimed`, `activeClaims`, `blockedByInFlight`, `blockedExternally`) to distinguish in-flight work from settled/blocked states, and under `--workspace NAME` read `data.projects[].root` to locate each local repo's primary checkout. Prefer ready unclaimed items that unblock downstream work and touch disjoint file areas (`files`, paths, labels) relative to active workers. If 0 workers are active and 0 eligible items are ready immediately (including on startup), jump straight to **Waiting for Work and Finish**.
 
 For each item to dispatch:
 1. **Create worktree:** from the item's primary repo checkout (`worktree-lifecycle`), inspect `.config/wt.toml` before unattended creation (never run `wt config approvals add --all -y` on unreviewed hooks; ask via `ask_user_question` if project hooks are unapproved and unfamiliar). Run `mise exec worktrunk -- wt switch --create <branch> --base <base> --no-cd --format=json` and parse JSON from stdout separately from stderr (`wt` emits `◎` hook progress lines on stderr). Name `<branch>` `<id-lower>-<short-slug>` (e.g. `bl-42-add-wait`) so `bl changes`, `.`, and `bl handoff` auto-link it.
@@ -82,10 +82,21 @@ Deliver ready workers **one at a time per repository** from the surviving primar
 - **`branch` mode:**
   - Confirm clean committed `<branch>`, record handoff, release the claim without marking `done`, close the unfocused pane, and retain the branch/worktree.
 
-## Finish
+## Waiting for Work and Finish
 
-When 0 workers are active for a `bl` source:
-- Without `--watch`: run `bl next -n 0 --wait --exit-when-settled --timeout 5m --json` when external `activeClaims > 0` may unblock remaining items; once `reason` is `empty` or `all-blocked` (or no eligible targeted items remain), finish.
-- With `--watch`: wait for newly added or externally unblocked items via `bl next -n 0 --wait --timeout 15m --json` and dispatch as they appear until interrupted.
+When 0 workers are active and 0 eligible items are ready (on startup or after draining a wave):
 
-Stop when all targeted or open eligible items are delivered, blocked on genuine external/human blockers, or escalated (and no workers remain, unless `--watch` is active). Prune completed entries from `~/.local/state/backlog-supervise.json` and print a compact summary table: Item, Source, Delivery (landed commit / PR URL / branch), Outcome (`done` / `pr-open` / `blocked` / `escalated`), and any retained worktrees or panes with reasons.
+- **Build a side-effect-free readiness check for `until` (Pi):** preserve resolved source flags (`-C <repo>`, `--workspace NAME`, query), combine multiple sources with `||`, and use `intervalSeconds: 30` for local `bl`/Markdown or `60`–`120` for remote providers (GitHub/Linear):
+  - `bl` ready check: `bl next -n 0 --json | jq -e '.ok and (.data.items | length > 0)' >/dev/null` (when explicit item IDs were supplied, filter `.data.items` to those targeted IDs so unrelated items do not false-wake).
+  - `bl` ready-or-settled check (for default external-claim waits): `bl next -n 0 --json | jq -e '.ok and ((.data.items | length > 0) or (.data.summary.activeClaims == 0))' >/dev/null` (filtering `.data.items` to targeted IDs when explicit selectors were supplied).
+  - Non-`bl` source (GitHub Issues via `gh`, Linear, Markdown): equivalent read-only readiness check against the authoritative provider.
+- **Default (neither `--wait` nor `--watch`):** if external `activeClaims > 0` may unblock remaining in-scope items, wait for readiness or settlement—via `until({ action: "start", condition: "<ready-or-settled check>", intervalSeconds: 15, timeoutSeconds: 300, label: "wait for unblocked items" })` (end the turn) when `until` is available, or `bl next -n 0 --wait --exit-when-settled --timeout 5m --json` for `bl` outside Pi. Once settled (`empty`, `all-blocked`, or no eligible targeted items remain), finish.
+- **With `--wait`:**
+  - If explicit item IDs were supplied and every targeted item is already terminal (`done`, `pr-open`, or `escalated`), finish instead of waiting.
+  - If this run has **not** dispatched any work yet (queue started empty or only externally blocked): wait for ready in-scope work—via `until({ action: "start", condition: "<ready check>", intervalSeconds: <30|60-120>, timeoutSeconds: 14400, label: "wait for ready backlog items" })` (end the turn; `pi-loop` holds the iteration via `pi-until:busy` with zero idle LLM turns) when `until` is available, or `bl next -n 0 --wait --timeout 15m --json` (`bl`) / bounded provider polling outside Pi. On wake, re-run reconciliation and dependency-graph inspection: if ready items exist, dispatch and supervise them; if the wait timed out with still no ready items, finish cleanly.
+  - Once at least one worker has been dispatched and the wave has drained to 0 active workers and 0 ready items, fall through to the default settle/finish behavior above (exiting cleanly once settled so a wrapping `/loop` rolls over into a fresh session).
+- **With `--watch`:**
+  - If explicit item IDs were supplied and every targeted item is already terminal (`done`, `pr-open`, or `escalated`), finish instead of watching indefinitely.
+  - Otherwise wait using the same non-blocking mechanism (`until` with `timeoutSeconds: 86400` in Pi, ending the turn; `bl next -n 0 --wait --timeout 15m --json` or bounded provider polling outside Pi). On wake, re-run reconciliation and dependency-graph inspection and dispatch any ready items; if the watch timed out without new items, re-arm the wait and continue until interrupted.
+
+Stop when all targeted or open eligible items are delivered, blocked on genuine external/human blockers, or escalated (and no workers remain, unless `--watch` is active, or when `--wait` times out with no ready work). Prune completed entries from `~/.local/state/backlog-supervise.json` and print a compact summary table: Item, Source, Delivery (landed commit / PR URL / branch), Outcome (`done` / `pr-open` / `blocked` / `escalated`), and any retained worktrees or panes with reasons (or a brief idle note when `--wait` timed out with 0 items dispatched).
