@@ -8,8 +8,7 @@
     "openrouter/openai/gpt-6.2-sol",
     "openrouter/openai/gpt-6-luna",
     "openrouter/openai/gpt-6.2-astra",
-    "openrouter/~anthropic/claude-fable-latest",
-    "openrouter/anthropic/claude-opus-5.5",
+    "openrouter/~anthropic/claude-opus-latest",
     "openrouter/z-ai/glm-5.3"
   ],
   "subagents": {
@@ -26,7 +25,7 @@
         "thinking": "xhigh"
       },
       "oracle": {
-        "model": "openrouter/~anthropic/claude-fable-latest",
+        "model": "openrouter/~anthropic/claude-opus-latest",
         "thinking": "xhigh"
       },
       "explore": {
@@ -38,7 +37,7 @@
         "thinking": "medium"
       },
       "verifier": {
-        "model": "openrouter/anthropic/claude-opus-5.5",
+        "model": "openrouter/~anthropic/claude-opus-latest",
         "thinking": "high"
       },
       "pr-watcher": {
@@ -46,7 +45,7 @@
         "thinking": "low"
       },
       "thermo-nuclear-code-quality-review": {
-        "model": "openrouter/~anthropic/claude-fable-latest",
+        "model": "openrouter/~anthropic/claude-opus-latest",
         "thinking": "xhigh"
       }
     },

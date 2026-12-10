@@ -48,11 +48,8 @@ models:
   or-luna:
     id: openrouter/openai/gpt-6-luna
     context: conservative
-  or-fable-auto:
-    id: openrouter/~anthropic/claude-fable-latest
-    context: extended
   or-opus:
-    id: openrouter/anthropic/claude-opus-5.5
+    id: openrouter/~anthropic/claude-opus-latest
     context: extended
   or-flash:
     id: openrouter/deepseek/deepseek-v4.1-flash-1017
@@ -107,19 +104,19 @@ profiles:
   openrouter:
     output: or
     parent: [or-neon, medium]
-    enabled: [or-neon, or-sonnet, or-sol, or-luna, or-astra, or-fable-auto, or-opus, or-glm]
+    enabled: [or-neon, or-sonnet, or-sol, or-luna, or-astra, or-opus, or-glm]
     defaultSubagent: [or-luna, high]
     researcher: [or-luna, max]
     title: [or-flash, off]
     progress: [or-flash, off]
     agents:
       reviewer: [or-astra, xhigh]
-      oracle: [or-fable-auto, xhigh]
+      oracle: [or-opus, xhigh]
       explore: [or-luna, medium]
       executor: [or-sonnet, medium]
       verifier: [or-opus, high]
       pr-watcher: [or-luna, low]
-      thermo-nuclear-code-quality-review: [or-fable-auto, xhigh]
+      thermo-nuclear-code-quality-review: [or-opus, xhigh]
     modelScope: [openrouter/*]
     settings:
       extraExtensions: [$DOTFILES/ai/pi/extensions/openrouter-web-search.ts]

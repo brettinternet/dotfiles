@@ -46,10 +46,7 @@
         "openai/gpt-6-luna": {
           "contextWindow": 272000
         },
-        "~anthropic/claude-fable-latest": {
-          "contextWindow": 400000
-        },
-        "anthropic/claude-opus-5.5": {
+        "~anthropic/claude-opus-latest": {
           "contextWindow": 400000
         },
         "deepseek/deepseek-v4.1-flash-1017": {
