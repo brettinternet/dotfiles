@@ -55,6 +55,8 @@ jobs:
       - launch
       - --pr
       - /skill:pr-review {pr} -- {env?:REVIEW_INSTRUCTIONS}
+      - --serial-pr
+      - /skill:pr-review --incremental {pr} -- {env?:REVIEW_INSTRUCTIONS}
       - review
       - >-
         /skill:pr-review repo:{repo} archived:false draft:false updated:>={today-7} author:{env:REVIEW_AUTHORS} {env?:REVIEW_SEARCH}

@@ -1189,6 +1189,143 @@ esac
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("Check auth & permissions for {repo}", log.read_text().splitlines()[-1])
 
+    def test_agent_job_serial_pr_draining_and_parallel_mode(self) -> None:
+        fake_bin = self.home / "fake-serial-bin"
+        fake_bin.mkdir()
+        home_bin = self.home / ".bin"
+        home_bin.mkdir()
+        log = self.home / "agent-calls.log"
+        gate_file = self.home / "gate.out"
+        herdr_state = self.home / "herdr.state"
+        fail_pr_file = self.home / "fail.pr"
+
+        herdr = fake_bin / "herdr"
+        herdr.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [[ -f "$HERDR_STATE_FILE" ]]; then\n'
+            '  cat "$HERDR_STATE_FILE"\n'
+            "  exit 0\n"
+            "fi\n"
+            "echo '{\"error\":{\"code\":\"agent_not_found\"}}' >&2\n"
+            "exit 1\n"
+        )
+        herdr.chmod(0o755)
+        gh = fake_bin / "gh"
+        gh.write_text("#!/usr/bin/env bash\nprintf 'acme/app\\n'\n")
+        gh.chmod(0o755)
+        fake_agent = home_bin / "agent"
+        fake_agent.write_text(
+            "#!/usr/bin/env bash\n"
+            'printf \'%s\\n\' "$*" >> "$AGENT_CALLS_LOG"\n'
+            'if [[ -f "$FAIL_PR_FILE" ]] && grep -qF -- "$(<"$FAIL_PR_FILE")" <<<"$*"; then\n'
+            "  exit 1\n"
+            "fi\n"
+            'if [[ -n ${FOCUS_AFTER_CALL:-} ]]; then\n'
+            '  printf \'%s\\n\' \'{"result":{"agent":{"agent_status":"done","focused":true}}}\' > "$HERDR_STATE_FILE"\n'
+            "fi\n"
+        )
+        fake_agent.chmod(0o755)
+
+        project = self.home / "serial-repo"
+        project.mkdir()
+        base_env = {
+            **self.environment,
+            "PATH": f"{fake_bin}:{self.environment['PATH']}",
+            "XDG_STATE_HOME": str(self.home / "state"),
+            "AGENT_CALLS_LOG": str(log),
+            "GATE_FILE": str(gate_file),
+            "HERDR_STATE_FILE": str(herdr_state),
+            "FAIL_PR_FILE": str(fail_pr_file),
+            "REVIEW_RETENTION": "5m",
+            "REVIEW_AUTHORS": "alice",
+        }
+
+        def run_job(
+            expected_code: int, extra_env: dict[str, str] | None = None
+        ) -> subprocess.CompletedProcess[str]:
+            run_env = {**base_env, **(extra_env or {})}
+            result = subprocess.run(
+                [
+                    str(ROOT / "ai/.bin/agent-job"),
+                    "launch",
+                    "--pr",
+                    "/skill:pr-review {pr} -- {env?:REVIEW_INSTRUCTIONS}",
+                    "--serial-pr",
+                    "/skill:pr-review --incremental {pr} -- {env?:REVIEW_INSTRUCTIONS}",
+                    "review",
+                    "/skill:pr-review repo:{repo} author:{env:REVIEW_AUTHORS}",
+                    'cat "$GATE_FILE"',
+                ],
+                cwd=project,
+                env=run_env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(expected_code, result.returncode, result.stdout + result.stderr)
+            return result
+
+        # Default (serial) drains all unseen PRs one by one; only the final PR uses REVIEW_RETENTION.
+        gate_file.write_text('[10,"a",null,null]\n[11,"b",null,null]\n')
+        run_job(0)
+        calls = log.read_text().splitlines()
+        self.assertEqual(2, len(calls))
+        self.assertIn("--retain-for 0s --prompt /skill:pr-review --incremental 10 --", calls[0])
+        self.assertIn("--retain-for 5m --prompt /skill:pr-review --incremental 11 --", calls[1])
+
+        # Re-running with the same gate is a noop because both PRs were checkpointed.
+        run_job(3)
+        self.assertEqual(2, len(log.read_text().splitlines()))
+
+        # Partial failure: PR #12 succeeds and is checkpointed, PR #13 fails; retry runs only #13.
+        gate_file.write_text('[11,"b",null,null]\n[12,"c",null,null]\n[13,"d",null,null]\n')
+        fail_pr_file.write_text("--incremental 13")
+        run_job(1)
+        calls = log.read_text().splitlines()
+        self.assertEqual(4, len(calls))
+        self.assertIn("--incremental 12", calls[2])
+        self.assertIn("--incremental 13", calls[3])
+
+        fail_pr_file.unlink()
+        run_job(0)
+        calls = log.read_text().splitlines()
+        self.assertEqual(5, len(calls))
+        self.assertIn("--retain-for 5m --prompt /skill:pr-review --incremental 13 --", calls[4])
+
+        # Mid-pass focus stops after the finished PR without clobbering the focused pane;
+        # the remaining unseen PR runs on the next pass once unfocused.
+        gate_file.write_text('[14,"e",null,null]\n[15,"f",null,null]\n')
+        run_job(0, {"FOCUS_AFTER_CALL": "1"})
+        calls = log.read_text().splitlines()
+        self.assertEqual(6, len(calls))
+        self.assertIn("--incremental 14", calls[5])
+
+        herdr_state.unlink()
+        run_job(0)
+        calls = log.read_text().splitlines()
+        self.assertEqual(7, len(calls))
+        self.assertIn("--incremental 15", calls[6])
+
+        # REVIEW_MODE=parallel runs the batch prompt once across all unseen PRs.
+        gate_file.write_text('[16,"g",null,null]\n[17,"h",null,null]\n')
+        run_job(0, {"REVIEW_MODE": "parallel"})
+        calls = log.read_text().splitlines()
+        self.assertEqual(8, len(calls))
+        self.assertIn("--retain-for 5m --prompt /skill:pr-review repo:acme/app author:alice", calls[7])
+
+        # Invalid REVIEW_MODE fails loudly rather than silently falling back.
+        invalid = run_job(2, {"REVIEW_MODE": "bogus"})
+        self.assertIn("invalid REVIEW_MODE", invalid.stderr)
+
+        # Manual --data '{"pr":42}' bypasses --serial-pr and uses the forced full-diff --pr prompt.
+        event_file = self.home / "event.json"
+        event_file.write_text('{"data":{"pr":42}}')
+        run_job(0, {"NOON_EVENT_FILE": str(event_file)})
+        calls = log.read_text().splitlines()
+        self.assertEqual(9, len(calls))
+        self.assertIn("--prompt /skill:pr-review 42 --", calls[8])
+        self.assertNotIn("--incremental", calls[8])
+
 
 if __name__ == "__main__":
     unittest.main()

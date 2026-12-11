@@ -4,6 +4,9 @@
 #                                                finishes its turn and retention expires
 #   agent-job launch --daily NAME PROMPT [GATE]  start once per day; blocks until the agent exits
 #   agent-job launch --pr PR_PROMPT NAME ...     also accept one-off runs for a single PR
+#   agent-job launch --serial-pr PR_PROMPT NAME PROMPT GATE
+#                                                drain unseen gate PRs serially (1 fresh pass per PR)
+#                                                unless <NAME>_MODE=parallel
 #   agent-job close NAME                         close the agent once it's done or idle
 # GATE is a shell command printing a fingerprint of the pending work: empty output means
 # nothing to do, and a nonzero exit fails the run so a broken gate is not mistaken for idle.
@@ -32,18 +35,22 @@
 # AGENT_ARGS, adds whitespace-split native CLI arguments, e.g. '--model opus --effort medium'.
 # AGENT_RETENTION (default 30m), overridden by <NAME>_RETENTION, keeps completed panes open
 # before auto-close. Use integer s/m/h, including 0s for immediate closure. Daily jobs ignore it.
+# When --serial-pr is given, <NAME>_MODE (e.g. REVIEW_MODE) selects 'serial' (default: drain each
+# unseen gate PR in its own pass, checkpointing gate state per PR and retaining only the last pane)
+# or 'parallel' (run PROMPT once across all matching items).
 # Example: agent-job launch review '/skill:pr-review repo:{repo} author:{env:AUTHORS} updated:>={today-7}'
 # Exit 3 = nothing to do (noon records it as noop).
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 launch [--daily] [--pr PR_PROMPT] NAME PROMPT [GATE] | close NAME" >&2
+  echo "usage: $0 launch [--daily] [--pr PR_PROMPT] [--serial-pr PR_PROMPT] NAME PROMPT [GATE] | close NAME" >&2
   exit 2
 }
 
 mode=${1:-}
 daily=''
 pr_prompt=''
+serial_pr_prompt=''
 shift || usage
 while [[ $mode == launch && ${1:-} == --* ]]; do
   case $1 in
@@ -51,6 +58,11 @@ while [[ $mode == launch && ${1:-} == --* ]]; do
     --pr)
       [[ $# -ge 2 ]] || usage
       pr_prompt=$2
+      shift 2
+      ;;
+    --serial-pr)
+      [[ $# -ge 2 ]] || usage
+      serial_pr_prompt=$2
       shift 2
       ;;
     *) usage ;;
@@ -66,6 +78,7 @@ if [[ $mode == launch && -n ${NOON_EVENT_FILE:-} ]]; then
     [[ $pr =~ ^[1-9][0-9]{0,5}$ ]] || { echo "invalid event pr: $pr" >&2; exit 2; }
     [[ -n $pr_prompt ]] || { echo "$name does not accept a PR" >&2; exit 2; }
     daily=
+    serial_pr_prompt=
   fi
 fi
 # Herdr agent names are global, so key the agent by checkout, e.g. review-houston-1a2b3c, within
@@ -144,7 +157,81 @@ def replace(match: re.Match[str]) -> str:
     return value
 
 sys.stdout.write(pattern.sub(replace, template))
-' "$1" "$repo" "$pr"
+' "$1" "$repo" "${2:-$pr}"
+}
+
+format_prompt() {
+  local expanded
+  expanded=$(expand_tokens "$1" "${2:-}")
+  case $kind in
+    claude) expanded=${expanded/#\/skill:/\/} ;;
+    codex) expanded=${expanded/#\/skill:/\$} ;;
+  esac
+  printf '%s' "$expanded"
+}
+
+unseen_gate_prs() {
+  python3 -c '
+import json, os, sys
+
+state_path, fingerprint = sys.argv[1], sys.argv[2]
+prev = set()
+if os.path.exists(state_path):
+    with open(state_path, encoding="utf-8") as handle:
+        prev = {line for line in handle.read().splitlines() if line}
+curr = [line for line in fingerprint.splitlines() if line]
+for line in curr:
+    if line in prev:
+        continue
+    try:
+        row = json.loads(line)
+    except json.JSONDecodeError as error:
+        print(f"invalid gate JSON line for --serial-pr: {error}", file=sys.stderr)
+        sys.exit(1)
+    if not (isinstance(row, list) and row and isinstance(row[0], int) and not isinstance(row[0], bool) and row[0] > 0):
+        print(f"gate line must be a JSON array starting with a PR number: {line}", file=sys.stderr)
+        sys.exit(1)
+    print(f"{row[0]}\t{line}")
+' "$1" "$2"
+}
+
+checkpoint_gate_line() {
+  python3 -c '
+import os, sys, tempfile
+from pathlib import Path
+
+state_path, fingerprint, done_line = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+prev = set()
+if state_path.exists():
+    prev = {line for line in state_path.read_text(encoding="utf-8").splitlines() if line}
+curr = [line for line in fingerprint.splitlines() if line]
+seen = (prev & set(curr)) | {done_line}
+kept = [line for line in curr if line in seen]
+state_path.parent.mkdir(parents=True, exist_ok=True)
+fd, tmp_name = tempfile.mkstemp(prefix=f".{state_path.name}.", dir=state_path.parent)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(kept))
+    os.replace(tmp_name, state_path)
+except BaseException:
+    try:
+        os.unlink(tmp_name)
+    except FileNotFoundError:
+        pass
+    raise
+' "$1" "$2" "$3"
+}
+
+run_agent_pass() {
+  local pass_prompt=$1 pass_retention=$2
+  "${agent[@]}" --close-on-done --retain-for "$pass_retention" \
+    --prompt "$pass_prompt" -- ${native[@]+"${native[@]}"} | while IFS= read -r line; do
+    printf '%s\n' "$line"
+    if [[ $line == *'"blocked": true'* ]]; then
+      NOON_LOG_FILE='' NOON_CONSECUTIVE_FAILURES=1 NOON_STATUS="is waiting on you in $live" noon-notify ||
+        echo "agent-job: noon-notify failed" >&2
+    fi
+  done
 }
 
 run_gate() {
@@ -161,19 +248,28 @@ case $mode in
     [[ $# -ge 2 ]] || usage
     prompt=$2 gate=${3:-}
     [[ -z $pr ]] || prompt=$pr_prompt gate=
+    if [[ -n $serial_pr_prompt ]]; then
+      [[ -z $daily ]] || { echo "--daily and --serial-pr cannot be combined" >&2; exit 2; }
+      [[ -n $gate ]] || { echo "--serial-pr requires GATE" >&2; exit 2; }
+      mode_var=$(printf %s "$name" | tr '[:lower:]-' '[:upper:]_')_MODE
+      run_mode=${!mode_var:-serial}
+      case $run_mode in
+        serial) ;;
+        parallel) serial_pr_prompt= ;;
+        *) echo "invalid $mode_var: $run_mode (expected serial or parallel)" >&2; exit 2 ;;
+      esac
+    fi
     repo=
-    if [[ "$prompt$gate" == *"{repo}"* ]]; then
+    if [[ "$prompt$serial_pr_prompt$gate" == *"{repo}"* ]]; then
       repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || { echo "cannot resolve {repo}" >&2; exit 1; }
     fi
-    prompt=$(expand_tokens "$prompt")
     gate=$(expand_tokens "$gate")
     kind=${AGENT_KIND:-pi}
     job_args=$(printf %s "$name" | tr '[:lower:]-' '[:upper:]_')_AGENT_ARGS
     read -ra native <<<"${!job_args:-${AGENT_ARGS:-}}"
-    case $kind in
-      claude) prompt=${prompt/#\/skill:/\/} ;;
-      codex) prompt=${prompt/#\/skill:/\$} ;;
-    esac
+    if [[ -z $serial_pr_prompt ]]; then
+      prompt=$(format_prompt "$prompt")
+    fi
     agent=("$HOME/.bin/agent" "$live" -k "$kind" -w "$(basename "$PWD")" -t "$name" --reuse-tab -C "$PWD"
       --herdr-session default)
     # A daily agent is still needed after a scheduler restart orphans its waiting run. A blocked
@@ -204,16 +300,52 @@ case $mode in
       echo "unchanged since last pass"
       exit 3
     fi
-    [[ $status == absent ]] || "$HOME/.bin/agent" --close "$live" --herdr-session default
     retention_var=$(printf %s "$name" | tr '[:lower:]-' '[:upper:]_')_RETENTION
-    "${agent[@]}" --close-on-done --retain-for "${!retention_var:-${AGENT_RETENTION:-30m}}" \
-      --prompt "$prompt" -- ${native[@]+"${native[@]}"} | while IFS= read -r line; do
-      printf '%s\n' "$line"
-      if [[ $line == *'"blocked": true'* ]]; then
-        NOON_LOG_FILE='' NOON_CONSECUTIVE_FAILURES=1 NOON_STATUS="is waiting on you in $live" noon-notify ||
-          echo "agent-job: noon-notify failed" >&2
-      fi
-    done
+    retention=${!retention_var:-${AGENT_RETENTION:-30m}}
+    if [[ -n $serial_pr_prompt ]]; then
+      unseen_raw=$(unseen_gate_prs "$state" "$fingerprint")
+      unseen_prs=()
+      unseen_lines=()
+      while IFS=$'\t' read -r item_pr item_line; do
+        [[ -n $item_pr ]] || continue
+        unseen_prs+=("$item_pr")
+        unseen_lines+=("$item_line")
+      done <<<"$unseen_raw"
+      total=${#unseen_prs[@]}
+      for ((i = 0; i < total; i++)); do
+        item_pr=${unseen_prs[i]}
+        item_line=${unseen_lines[i]}
+        if ((i > 0)); then
+          state_info=$(agent_state)
+          read -r status focused <<<"$state_info"
+          echo "$live: status=$status focused=$focused"
+          if [[ $focused == true ]]; then
+            echo "focused; leaving it to you"
+            exit 0
+          fi
+          case $status in
+            absent | done | idle) ;;
+            *)
+              echo "busy: $status"
+              exit 0
+              ;;
+          esac
+        fi
+        [[ $status == absent ]] || "$HOME/.bin/agent" --close "$live" --herdr-session default
+        pass_prompt=$(format_prompt "$serial_pr_prompt" "$item_pr")
+        if ((i + 1 == total)); then
+          pass_retention=$retention
+        else
+          pass_retention=0s
+        fi
+        echo "$live: reviewing PR #$item_pr ($((i + 1))/$total)"
+        run_agent_pass "$pass_prompt" "$pass_retention"
+        checkpoint_gate_line "$state" "$fingerprint" "$item_line"
+      done
+      exit 0
+    fi
+    [[ $status == absent ]] || "$HOME/.bin/agent" --close "$live" --herdr-session default
+    run_agent_pass "$prompt" "$retention"
     [[ -z $pr ]] || exit 0
     mkdir -p "${state%/*}"
     printf '%s' "$fingerprint" >"$state"
