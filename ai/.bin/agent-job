@@ -195,6 +195,36 @@ for line in curr:
 ' "$1" "$2"
 }
 
+lookup_fresh_gate_pr() {
+  python3 -c '
+import json, os, sys
+
+state_path, fingerprint, target_pr = sys.argv[1], sys.argv[2], int(sys.argv[3])
+remaining = {int(pr) for pr in sys.argv[4:]}
+prev = set()
+if os.path.exists(state_path):
+    with open(state_path, encoding="utf-8") as handle:
+        prev = {line for line in handle.read().splitlines() if line}
+unseen_by_pr = {}
+for line in fingerprint.splitlines():
+    if not line or line in prev:
+        continue
+    try:
+        row = json.loads(line)
+    except json.JSONDecodeError as error:
+        print(f"invalid gate JSON line for --serial-pr: {error}", file=sys.stderr)
+        sys.exit(1)
+    if not (isinstance(row, list) and row and isinstance(row[0], int) and not isinstance(row[0], bool) and row[0] > 0):
+        print(f"gate line must be a JSON array starting with a PR number: {line}", file=sys.stderr)
+        sys.exit(1)
+    unseen_by_pr[row[0]] = line
+if target_pr not in unseen_by_pr:
+    sys.exit(3)
+more = 1 if any(pr in unseen_by_pr for pr in remaining) else 0
+print(f"{more}\t{unseen_by_pr[target_pr]}")
+' "$@"
+}
+
 checkpoint_gate_line() {
   python3 -c '
 import os, sys, tempfile
@@ -315,6 +345,8 @@ case $mode in
       for ((i = 0; i < total; i++)); do
         item_pr=${unseen_prs[i]}
         item_line=${unseen_lines[i]}
+        more=0
+        ((i + 1 >= total)) || more=1
         if ((i > 0)); then
           state_info=$(agent_state)
           read -r status focused <<<"$state_info"
@@ -330,10 +362,31 @@ case $mode in
               exit 0
               ;;
           esac
+          fresh_fingerprint=$(run_gate)
+          if [[ -z $fresh_fingerprint ]]; then
+            [[ ! -f $state ]] || : >"$state"
+            echo "$live: gate now empty; stopping pass"
+            exit 0
+          fi
+          fingerprint=$fresh_fingerprint
+          remaining_prs=()
+          for ((j = i + 1; j < total; j++)); do
+            remaining_prs+=("${unseen_prs[j]}")
+          done
+          lookup_rc=0
+          lookup_out=$(lookup_fresh_gate_pr "$state" "$fingerprint" "$item_pr" \
+            ${remaining_prs[@]+"${remaining_prs[@]}"}) || lookup_rc=$?
+          if ((lookup_rc == 3)); then
+            echo "$live: skipping PR #$item_pr (no longer pending)"
+            continue
+          elif ((lookup_rc != 0)); then
+            exit "$lookup_rc"
+          fi
+          IFS=$'\t' read -r more item_line <<<"$lookup_out"
         fi
         [[ $status == absent ]] || "$HOME/.bin/agent" --close "$live" --herdr-session default
         pass_prompt=$(format_prompt "$serial_pr_prompt" "$item_pr")
-        if ((i + 1 == total)); then
+        if ((more == 0)); then
           pass_retention=$retention
         else
           pass_retention=0s
@@ -341,6 +394,7 @@ case $mode in
         echo "$live: reviewing PR #$item_pr ($((i + 1))/$total)"
         run_agent_pass "$pass_prompt" "$pass_retention"
         checkpoint_gate_line "$state" "$fingerprint" "$item_line"
+        ((more != 0)) || break
       done
       exit 0
     fi

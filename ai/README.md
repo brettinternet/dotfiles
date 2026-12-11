@@ -122,8 +122,9 @@ The gate prints a work fingerprint (one line per item lets merged or aged-out it
 With `--pr`, `noon run review --data '{"pr":123}'` runs the `--pr` prompt once as agent `review-123`,
 ignoring the gate and its fingerprint, and fails rather than skipping when that agent is busy or focused.
 With `--serial-pr`, scheduled passes drain unseen gate PRs one at a time in fresh passes by default
-(checkpointing gate state per PR and retaining only the last pane); set `REVIEW_MODE=parallel` in a
-repo's `.git/noon.d/pr-agents.env` to run all matching PRs in one pass instead.
+(re-checking the gate before each subsequent PR, checkpointing gate state per PR, and retaining only
+the last pane); set `REVIEW_MODE=parallel` in a repo's `.git/noon.d/pr-agents.env` to run all
+matching PRs in one pass instead.
 One-pass jobs retain completed panes for `AGENT_RETENTION` (default `30m`), overridden by
 `BABYSIT_RETENTION` or `REVIEW_RETENTION` (`pr-agents.env` defaults `REVIEW_RETENTION` to `5m`). Configure these in each repo's `.git/noon.d/pr-agents.env`;
 `ai/noon/pr-agents.env` is the template. Durations accept integer `s`, `m`, or `h`; `0s` closes immediately.

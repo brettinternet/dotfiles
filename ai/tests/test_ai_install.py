@@ -1023,6 +1023,36 @@ esac
                 "latestReviews": [],
                 "comments": [],
             },
+            {
+                "number": 17,
+                "author": {"login": "alice"},
+                "headRefOid": "sha17",
+                "reviews": [
+                    {
+                        "author": {"login": "brett"},
+                        "state": "COMMENTED",
+                        "submittedAt": "2026-12-01T11:00:00Z",
+                        "commit": {"oid": "sha17"},
+                    }
+                ],
+                "latestReviews": [],
+                "comments": [],
+            },
+            {
+                "number": 18,
+                "author": {"login": "alice"},
+                "headRefOid": "sha18new",
+                "reviews": [
+                    {
+                        "author": {"login": "brett"},
+                        "state": "COMMENTED",
+                        "submittedAt": "2026-12-01T11:00:00Z",
+                        "commit": {"oid": "sha18old"},
+                    }
+                ],
+                "latestReviews": [],
+                "comments": [],
+            },
         ]
         prs_file.write_text(json.dumps(prs))
         env = {
@@ -1046,6 +1076,7 @@ esac
                 '[13,"sha13","DISMISSED",null]',
                 '[14,"sha14",null,null]',
                 '[15,"newsha","APPROVED",null]',
+                '[18,"sha18new",null,null]',
             ],
             first.stdout.splitlines(),
         )
@@ -1079,7 +1110,7 @@ esac
             check=True,
         )
         numbers = [json.loads(line)[0] for line in wildcard.stdout.splitlines()]
-        self.assertEqual([12, 13, 14, 15], numbers)
+        self.assertEqual([12, 13, 14, 15, 18], numbers)
 
     def test_agent_job_prunes_subset_and_clears_empty_gate_state(self) -> None:
         fake_bin = self.home / "fake-agent-job-bin"
@@ -1223,6 +1254,9 @@ esac
             'if [[ -n ${FOCUS_AFTER_CALL:-} ]]; then\n'
             '  printf \'%s\\n\' \'{"result":{"agent":{"agent_status":"done","focused":true}}}\' > "$HERDR_STATE_FILE"\n'
             "fi\n"
+            'if [[ -n ${NEXT_GATE_CONTENT:-} ]]; then\n'
+            '  printf \'%s\' "$NEXT_GATE_CONTENT" > "$GATE_FILE"\n'
+            "fi\n"
         )
         fake_agent.chmod(0o755)
 
@@ -1325,6 +1359,20 @@ esac
         self.assertEqual(9, len(calls))
         self.assertIn("--prompt /skill:pr-review 42 --", calls[8])
         self.assertNotIn("--incremental", calls[8])
+
+        # Mid-pass gate re-check: PR #19 drops out and PR #20 updates SHA while #18 runs.
+        # #19 is skipped without launching an agent, #20 runs with final retention and checkpoints
+        # its new SHA so an immediate re-run is a noop.
+        gate_file.write_text(
+            '[18,"s18",null,null]\n[19,"s19",null,null]\n[20,"s20a",null,null]\n'
+        )
+        run_job(0, {"NEXT_GATE_CONTENT": '[20,"s20b",null,null]\n'})
+        calls = log.read_text().splitlines()
+        self.assertEqual(11, len(calls))
+        self.assertIn("--retain-for 0s --prompt /skill:pr-review --incremental 18 --", calls[9])
+        self.assertIn("--retain-for 5m --prompt /skill:pr-review --incremental 20 --", calls[10])
+        run_job(3)
+        self.assertEqual(11, len(log.read_text().splitlines()))
 
 
 if __name__ == "__main__":

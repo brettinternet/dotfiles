@@ -9,9 +9,9 @@ from the environment. Emits one compact JSON line per candidate PR sorted by PR 
 or nothing when no PR needs attention.
 
 Skips PRs marked `skipped` in ~/.local/state/pr-review.json (override with PR_REVIEW_STATE)
-and PRs whose current headRefOid already has an active APPROVED review from the
-authenticated GitHub user. Replaces raw updatedAt with semantic signals so posting our own
-review, labels, or bot chatter do not trigger echo runs.
+and PRs whose current headRefOid already has an active APPROVED review or a non-WAIT
+COMMENTED review from the authenticated GitHub user. Replaces raw updatedAt with semantic
+signals so posting our own review, labels, or bot chatter do not trigger echo runs.
 """
 from __future__ import annotations
 
@@ -92,17 +92,16 @@ def author_matches(pr: dict, *, authors_spec: str, viewer: str) -> bool:
     return author in allowed
 
 
-def my_review_status(pr: dict, viewer: str) -> tuple[str | None, bool]:
-    """Return (latest_non_comment_state, approved_current_head)."""
+def my_review_status(pr: dict, viewer: str) -> tuple[str | None, bool, bool]:
+    """Return (latest_non_comment_state, approved_current_head, commented_current_head)."""
     head_oid = str(pr.get("headRefOid") or "")
-    reviews = [
+    viewer_reviews = [
         r
         for r in (pr.get("reviews") or [])
-        if isinstance(r, dict)
-        and login_of(r) == viewer
-        and r.get("state") in OPINION_STATES
+        if isinstance(r, dict) and login_of(r) == viewer
     ]
-    reviews.sort(key=lambda r: str(r.get("submittedAt") or ""))
+    opinion_reviews = [r for r in viewer_reviews if r.get("state") in OPINION_STATES]
+    opinion_reviews.sort(key=lambda r: str(r.get("submittedAt") or ""))
 
     latest_opinion = None
     for r in pr.get("latestReviews") or []:
@@ -113,13 +112,24 @@ def my_review_status(pr: dict, viewer: str) -> tuple[str | None, bool]:
         ):
             latest_opinion = str(r["state"])
 
-    state = latest_opinion or (str(reviews[-1]["state"]) if reviews else None)
+    state = latest_opinion or (str(opinion_reviews[-1]["state"]) if opinion_reviews else None)
     approved_head = False
-    if state == "APPROVED" and reviews and reviews[-1].get("state") == "APPROVED":
-        commit = reviews[-1].get("commit")
+    if state == "APPROVED" and opinion_reviews and opinion_reviews[-1].get("state") == "APPROVED":
+        commit = opinion_reviews[-1].get("commit")
         reviewed_oid = str(commit.get("oid") or "") if isinstance(commit, dict) else ""
         approved_head = bool(head_oid) and reviewed_oid == head_oid
-    return state, approved_head
+
+    commented_head = False
+    if head_oid and state not in {"DISMISSED", "CHANGES_REQUESTED"}:
+        for r in viewer_reviews:
+            if r.get("state") == "COMMENTED":
+                commit = r.get("commit")
+                reviewed_oid = str(commit.get("oid") or "") if isinstance(commit, dict) else ""
+                if reviewed_oid == head_oid:
+                    commented_head = True
+                    break
+
+    return state, approved_head, commented_head
 
 
 def latest_external_discussion(pr: dict, *, viewer: str, after: str) -> str | None:
@@ -233,11 +243,14 @@ def main() -> int:
         entry = repo_state.get(str(number))
         if isinstance(entry, dict) and entry.get("skipped"):
             continue
-        my_state, approved_head = my_review_status(pr, viewer)
+        my_state, approved_head, commented_head = my_review_status(pr, viewer)
         if approved_head:
             continue
+        is_wait = isinstance(entry, dict) and entry.get("action") == "WAIT"
+        if commented_head and not is_wait:
+            continue
         wait_ts = None
-        if isinstance(entry, dict) and entry.get("action") == "WAIT":
+        if is_wait:
             wait_ts = latest_external_discussion(
                 pr, viewer=viewer, after=str(entry.get("at") or "")
             )
