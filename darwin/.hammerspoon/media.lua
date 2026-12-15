@@ -1,5 +1,10 @@
 -- A more specific play/pause to only toggle Spotify
 local spotifyBundleID = "com.spotify.client"
+local function applicationForBundleID(bundleID)
+  local applications = hs.application.applicationsForBundleID(bundleID)
+  return type(applications) == "table" and applications[1] or nil
+end
+
 local function playSpotify()
   return hs.osascript.applescript('tell application id "com.spotify.client" to playpause')
 end
@@ -13,7 +18,7 @@ local function nextSpotify()
 end
 
 local function spotifyPlayerState()
-  local spotify = hs.application.get(spotifyBundleID)
+  local spotify = applicationForBundleID(spotifyBundleID)
   if not spotify or not spotify:isRunning() then
     return nil
   end
@@ -27,7 +32,7 @@ local function spotifyPlayerState()
 end
 
 local function isSpotifyOpen()
-  local spotify = hs.application.get(spotifyBundleID)
+  local spotify = applicationForBundleID(spotifyBundleID)
   return spotify ~= nil and spotify:isRunning()
 end
 
@@ -48,7 +53,7 @@ end
 local focusingSpotify = false
 local spotifyPressReleased = true
 local function longPressSpotify()
-  local spotify = hs.application.get(spotifyBundleID)
+  local spotify = applicationForBundleID(spotifyBundleID)
   if spotify and focusingSpotify and spotifyPressReleased then
     if spotify:isFrontmost() and not spotify:isHidden() then
       spotify:hide()
@@ -63,7 +68,7 @@ end
 -- On long key press, focus spotify unless already focused, then hide
 -- On shot key press, play or pause Spotify
 local function playOrPauseSpotify()
-  local spotify = hs.application.get(spotifyBundleID)
+  local spotify = applicationForBundleID(spotifyBundleID)
   if not focusingSpotify then
     local isSpotifyRunning = spotify ~= nil and spotify:isRunning() or false
     if isSpotifyRunning then
@@ -128,7 +133,7 @@ local function plexTabScript(activate)
 end
 
 local function plexTab(activate)
-  local browserApp = hs.application.get(plexBrowserBundleID)
+  local browserApp = applicationForBundleID(plexBrowserBundleID)
   if not browserApp or not browserApp:isRunning() then
     return nil
   end
@@ -157,7 +162,7 @@ end
 local function plexShortcutIfOpen(shortcut)
   local currentApp = hs.application.frontmostApplication()
   local focusedTab = plexTab(true)
-  local browserApp = hs.application.get(plexBrowserBundleID)
+  local browserApp = applicationForBundleID(plexBrowserBundleID)
   if not (focusedTab and browserApp) then
     if currentApp then
       currentApp:activate()
@@ -190,7 +195,7 @@ local function nextPlexIfOpen()
 end
 
 function focusPlex()
-  local browserApp = hs.application.get(plexBrowserBundleID)
+  local browserApp = applicationForBundleID(plexBrowserBundleID)
   local focusedTab = plexTab(true)
   if focusedTab and browserApp then
     browserApp:activate()
@@ -198,11 +203,11 @@ function focusPlex()
   end
 
   getLaunchFocusOrHideAndSwitchBackFn(plexDesktopBundleID)()
-  return hs.application.get(plexDesktopBundleID), nil
+  return applicationForBundleID(plexDesktopBundleID), nil
 end
 
 local function findYoutubeVideoTab()
-  local browserApp = hs.application.get(youtubeBrowserBundleID)
+  local browserApp = applicationForBundleID(youtubeBrowserBundleID)
   if not browserApp or not browserApp:isRunning() then
     return nil
   end
@@ -447,7 +452,7 @@ end
 
 local function focusBrowserTabOrOpen(browser, urlPattern, fallbackUrl)
   local success, windowId = openBrowserTab(browser, urlPattern)
-  local browserApp = hs.application.get(browser)
+  local browserApp = applicationForBundleID(browser)
 
   if success and windowId then
     if browserApp then
@@ -457,7 +462,7 @@ local function focusBrowserTabOrOpen(browser, urlPattern, fallbackUrl)
   end
 
   success = openNewBrowserWindow(browser, fallbackUrl)
-  browserApp = hs.application.get(browser)
+  browserApp = applicationForBundleID(browser)
   if success and browserApp then
     browserApp:activate()
   end

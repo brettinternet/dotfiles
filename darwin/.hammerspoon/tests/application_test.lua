@@ -84,7 +84,10 @@ _G.hs = {
   plist = { read = function() end },
   application = {
     get = function()
-      return running_application
+      error("hs.application.get must not be used for bundle ID lookup")
+    end,
+    applicationsForBundleID = function()
+      return running_application and { running_application } or {}
     end,
     frontmostApplication = function()
       return frontmost_application

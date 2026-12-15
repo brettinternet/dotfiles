@@ -13,11 +13,18 @@ hs = {
   },
   application = {
     get = function()
-      return running and {
-        isRunning = function()
-          return true
-        end,
-      } or nil
+      error("hs.application.get must not be used for bundle ID lookup")
+    end,
+    applicationsForBundleID = function()
+      return running
+          and {
+            {
+              isRunning = function()
+                return true
+              end,
+            },
+          }
+        or {}
     end,
     launchOrFocus = function(path)
       launched = path

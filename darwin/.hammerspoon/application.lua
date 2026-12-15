@@ -155,13 +155,16 @@ local function application_icon(application, configured_bundle_id)
 end
 
 local function configured_application(bundle_id)
-  require_application_api("get")
+  require_application_api("applicationsForBundleID")
 
-  local ok, application = pcall(hs.application.get, bundle_id)
+  local ok, applications = pcall(hs.application.applicationsForBundleID, bundle_id)
   if not ok then
-    error("failed to find application " .. bundle_id .. ": " .. tostring(application))
+    error("failed to find application " .. bundle_id .. ": " .. tostring(applications))
   end
-  return application
+  if type(applications) ~= "table" then
+    return nil
+  end
+  return applications[1]
 end
 
 local function launch_or_focus_application(bundle_id)

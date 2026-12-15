@@ -19,7 +19,10 @@ local actions = {
   ["/homeassistant"] = function()
     local success, windowId = openBrowserTab(browser, "home.gardiner")
     if success and windowId then
-      hs.application.get(browser):activate()
+      local app = (hs.application.applicationsForBundleID(browser) or {})[1]
+      if app then
+        app:activate()
+      end
     else
       getLaunchFocusOrHideAndSwitchBackFn("io.robbie.HomeAssistant")()
     end
@@ -137,12 +140,17 @@ local actions = {
   ["/outlook"] = function()
     local success, windowId = openBrowserTab(browser, "outlook.office.com")
     if success and windowId then
-      hs.application.get(browser):activate()
+      local app = (hs.application.applicationsForBundleID(browser) or {})[1]
+      if app then
+        app:activate()
+      end
     else
       local success = openNewBrowserWindow(browser, "https://outlook.office.com/mail")
       if success then
-        local chrome = hs.application.get(browser)
-        chrome:activate()
+        local chrome = (hs.application.applicationsForBundleID(browser) or {})[1]
+        if chrome then
+          chrome:activate()
+        end
       end
     end
   end,
