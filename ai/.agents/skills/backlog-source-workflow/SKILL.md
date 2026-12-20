@@ -23,6 +23,17 @@ When refining an item, preserve product intent and stable IDs. Record a bounded 
 
 When unblocking, investigate repository and provider evidence before asking the user. Preserve a blocker only for a real decision, external action, unavailable capability, or unresolved dependency. Record the answer or objective unblock condition where the next agent will find it.
 
+## Human Handoff
+
+When all that remains on an item needs a person (a credential, an account or console action, an approval, a physical or production check, or a product decision), park it instead of blocking the run:
+
+1. Finish, verify, and commit every reachable part first, including prep that shortens the human step (scripts, config, drafts, exact commands).
+2. Write each human step as an unchecked checklist entry prefixed `Human:` that is executable as written: where, the exact command or click path and values, and the observable result that proves it worked. For a decision, list the options and your recommendation; the answer goes in the entry's evidence. Use `bl ac ID add 'Human: ...' --dod` (a task-list entry for other providers) and label the item `needs-human`.
+3. Record a handoff: what is done, the evidence, any retained branch or worktree, and the pickup, meaning exactly what the person runs after the steps (`bl done ID` when nothing else remains, otherwise the command that resumes the agent work).
+4. Release the claim (the supervisor does this in a supervised run), leave the status unchanged, and continue with independent work.
+
+A parked item (`needs-human` with unchecked `Human:` entries) is neither abandoned nor resumable: skip it and report its pickup. Once every `Human:` entry is checked, remove the label and resume it ahead of new work.
+
 ## Delivery Modes
 
 When a command supports `--delivery auto|merge|pr|branch` (default `auto`), resolve delivery per target repository before integrating:
