@@ -166,6 +166,39 @@
       description: Install pinned external skills
       stdout: true
       stderr: true
+    - command: |
+        set -eu
+        if ! version="$(playwright-cli --version 2>/dev/null)" || [ -z "$version" ]; then
+          echo 'playwright-cli unavailable; skipping its skill'
+          exit 0
+        fi
+        refuse_unmanaged() {
+          if [ -e "$1" ] && [ ! -L "$1" ]; then
+            printf 'Refusing to replace unmanaged skill: %s\n' "$1" >&2
+            exit 1
+          fi
+        }
+        skill_src="$HOME/.local/share/agent-skills/playwright-cli-$version"
+        if [ ! -d "$skill_src" ]; then
+          # The CLI ships the skill for its own version but only installs it as a plain
+          # directory, so move that into the store and link it like other external skills.
+          installed="$HOME/.agents/skills/playwright-cli"
+          refuse_unmanaged "$installed"
+          [ ! -L "$installed" ] || unlink "$installed"
+          playwright-cli install --skills=agents --global >/dev/null
+          mkdir -p "$(dirname "$skill_src")"
+          mv "$installed" "$skill_src"
+        fi
+        link_skill() {
+          mkdir -p "$1"
+          refuse_unmanaged "$1/playwright-cli"
+          ln -sfn "$skill_src" "$1/playwright-cli"
+        }
+        if ai/.bin/ai-tool-enabled pi || ai/.bin/ai-tool-enabled codex; then link_skill "$HOME/.agents/skills"; fi
+        if ai/.bin/ai-tool-enabled claude; then link_skill "$HOME/.claude/skills"; fi
+      description: Install the playwright-cli skill matching the installed CLI
+      stdout: true
+      stderr: true
     - command: ai/.bin/install-agents
       description: Generate Claude, Pi, and Codex agent definitions
       stdout: true

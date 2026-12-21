@@ -83,7 +83,7 @@ def remove_if_managed_external_skill(path: Path, home: Path) -> None:
         relative = path.resolve().relative_to(skills_root)
     except (OSError, ValueError):
         return
-    if len(relative.parts) == 1 and relative.parts[0].startswith("security-audit-"):
+    if len(relative.parts) == 1:
         trash(path)
 
 

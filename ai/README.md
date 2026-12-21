@@ -102,6 +102,8 @@ Blocked commands prompt **Deny / Allow once / Allow for this session**. Session 
 
 A project with per-PR previews names where the URL comes from instead (`Target: preview; URL from the Vercel check on the PR`). Without the section, verifiers fall back to recipes and test runners.
 
+Browser checks use `playwright-cli` (`npm:@playwright/cli` in the darwin mise fragment). `make ai` links the skill that ships with the installed CLI version into each enabled harness, so projects only describe their own sign-in flow and seed data.
+
 A local target is only trustworthy when each worktree has its own ports and data. Generate them in the project's `.config/wt.toml` and let Hum read the result through `environment.files` (Hum's `examples/worktrees` is the runnable reference):
 
 ```toml
