@@ -100,6 +100,24 @@
     ~/.config/herdr/config.toml:
       path: base/.config/herdr/config.toml
       backup: true
+    ~/.config/herdr-app/settings.json:
+      path: base/.config/herdr-app/settings.json
+      backup: true
+      if: "command -v herdr-app >/dev/null 2>&1 || [ -d /Applications/Herdr.app ]"
+    ~/.config/herdr-app/keys.json:
+      path: base/.config/herdr-app/keys.json
+      backup: true
+      if: "command -v herdr-app >/dev/null 2>&1 || [ -d /Applications/Herdr.app ]"
+    ~/.config/herdr-app/themes/kaile.json:
+      path: base/.config/herdr-app/themes/kaile.json
+      if: "command -v herdr-app >/dev/null 2>&1 || [ -d /Applications/Herdr.app ]"
+    ~/.config/herdr-app/layouts/custom.json:
+      path: base/.config/herdr-app/layouts/custom.json
+      if: "command -v herdr-app >/dev/null 2>&1 || [ -d /Applications/Herdr.app ]"
+    ~/.config/herdr-app/mods/:
+      glob: true
+      path: base/.config/herdr-app/mods/*
+      if: "command -v herdr-app >/dev/null 2>&1 || [ -d /Applications/Herdr.app ]"
     ~/.config/worktrunk/config.toml:
       path: base/.config/worktrunk/config.toml
       backup: true
@@ -227,6 +245,38 @@
           fi
         done
       description: Install herdr plugins
+      stdout: true
+      stderr: true
+    - command: |
+        set -eu
+        if command -v herdr-core >/dev/null 2>&1 || [ -x "$HOME/.local/bin/herdr-core" ]; then
+          exit 0
+        fi
+        if ! command -v curl >/dev/null 2>&1; then
+          echo 'curl not on PATH; skipping herdr-core install'
+          exit 0
+        fi
+        curl -fsSL https://releases.herdr.dev/core/install.sh | sh
+      description: Install herdr-core (hc)
+      stdout: true
+      stderr: true
+    - command: |
+        set -eu
+        if ! command -v herdr-app >/dev/null 2>&1 && [ ! -d /Applications/Herdr.app ]; then
+          exit 0
+        fi
+        local_mods="$HOME/dev/me/herdr-plugins/mods"
+        target_dir="$HOME/.config/herdr-app/mods"
+        mkdir -p "$target_dir"
+        if [ -d "$local_mods" ]; then
+          for mod_path in "$local_mods"/*; do
+            [ -d "$mod_path" ] || continue
+            mod_name="$(basename "$mod_path")"
+            ln -sfn "$mod_path" "$target_dir/$mod_name"
+            echo "herdr-app mod: $mod_name (linked)"
+          done
+        fi
+      description: Link local herdr-app mods from herdr-plugins
       stdout: true
       stderr: true
     # Install missing Neovim plugins without silently updating existing ones

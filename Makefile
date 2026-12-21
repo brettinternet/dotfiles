@@ -19,7 +19,7 @@ help:
 		'  make update-mise   update tools installed by mise' \
 		'  make update-pi     update installed Pi extensions and model catalogs' \
 		'  make update-hunk   update installed Hunk extensions' \
-		'  make update-herdr  update GitHub-installed Herdr plugins' \
+		'  make update-herdr  update herdr-core and GitHub-installed Herdr plugins' \
 		'  make update-brew   update Homebrew formulae and casks' \
 		'  make update-gh     update GitHub CLI extensions' \
 		'  make update-nvim   update Neovim plugins' \
@@ -80,6 +80,9 @@ update-hunk:
 	fi
 
 update-herdr:
+	@if command -v hc >/dev/null 2>&1; then \
+		hc update || exit; \
+	fi
 	@if ! command -v herdr >/dev/null 2>&1; then \
 		printf '%s\n' 'Skipping Herdr plugin update: herdr is not installed'; \
 	elif ! command -v jq >/dev/null 2>&1; then \

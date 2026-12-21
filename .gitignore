@@ -16,6 +16,10 @@ mise.local.yaml
 # Neovim plugin revisions
 /base/.config/nvim/lazy-lock.json
 
+# Herdr app generated mod editor stubs
+/base/.config/herdr-app/mods/*/gpui-kit.d.ts
+/base/.config/herdr-app/mods/*/jsconfig.json
+
 # python
 __pycache__/
 *.py[cod]

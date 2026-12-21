@@ -16,6 +16,7 @@ cask "ungoogled-chromium"
 cask "ghostty"
 cask "gpg-suite"
 cask "hammerspoon"
+cask "herdr-app"
 cask "maccy"
 
 # AppStore

@@ -1,0 +1,54 @@
+{
+  "place": "none",
+  "title": "Pane actions",
+  "palette": [
+    {
+      "title": "Focus last tab",
+      "command": "pane-actions.focus-last-tab",
+      "group": "Tabs",
+      "words": "tab last end 0"
+    },
+    {
+      "title": "Focus last space",
+      "command": "pane-actions.focus-last-space",
+      "group": "Spaces",
+      "words": "space workspace last end 0"
+    },
+    {
+      "title": "Focus last pane",
+      "command": "pane-actions.last-pane",
+      "group": "Panes",
+      "words": "pane previous toggle"
+    },
+    {
+      "title": "Split before (down)",
+      "command": "pane-actions.split-before-down",
+      "group": "Panes",
+      "words": "split horizontal above before"
+    },
+    {
+      "title": "Split before (right)",
+      "command": "pane-actions.split-before-right",
+      "group": "Panes",
+      "words": "split vertical left before"
+    },
+    {
+      "title": "Popup: Shell",
+      "command": "pane-actions.popup-shell",
+      "group": "Popups",
+      "words": "terminal shell floating popup"
+    },
+    {
+      "title": "Popup: Lazygit",
+      "command": "pane-actions.popup-lazygit",
+      "group": "Popups",
+      "words": "git lazygit floating popup"
+    },
+    {
+      "title": "Popup: Disk usage (gdu)",
+      "command": "pane-actions.popup-gdu",
+      "group": "Popups",
+      "words": "disk gdu storage floating popup"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Open dev directory",
+  "overlay": {
+    "kind": "dialog",
+    "width": 600,
+    "height": 460
+  },
+  "palette": [
+    {
+      "title": "Open dev directory",
+      "command": "mod.open",
+      "args": {
+        "name": "dev-dir-picker"
+      },
+      "group": "Spaces",
+      "words": "dev repo project directory workspace"
+    }
+  ]
+}

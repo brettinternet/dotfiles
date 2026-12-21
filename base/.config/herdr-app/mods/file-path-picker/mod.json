@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Insert file path",
+  "overlay": {
+    "kind": "dialog",
+    "width": 620,
+    "height": 480
+  },
+  "palette": [
+    {
+      "title": "Insert file path at cursor",
+      "command": "mod.open",
+      "args": {
+        "name": "file-path-picker"
+      },
+      "group": "Terminal",
+      "words": "file path insert send fuzzy fd"
+    }
+  ]
+}

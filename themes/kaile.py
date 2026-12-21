@@ -153,9 +153,40 @@ return c
     return text.encode()
 
 
+def herdr_app_theme(palette: dict) -> bytes:
+    semantic = palette["semantic"]
+    ansi = palette["ansi"]
+    theme = {
+        "background": semantic["background"],
+        "foreground": semantic["foreground"],
+        "selection": semantic["surfaceSelection"],
+        "cursor": semantic["accent"],
+        "ansi": [ansi[str(index)] for index in range(16)],
+        "colors": {
+            "accent": semantic["accent"],
+            "accent_foreground": semantic["textOnAccent"],
+            "border": semantic["surfaceBorder"],
+            "canvas": semantic["background"],
+            "chrome": semantic["surfaceRaised"],
+            "dim": semantic["textMuted"],
+            "foreground": semantic["foreground"],
+            "hover": semantic["surfaceHighlight"],
+            "input": semantic["surfaceBorder"],
+            "muted": semantic["textMuted"],
+            "popover": semantic["surfaceRaised"],
+            "raised": semantic["surfaceActive"],
+            "selected": semantic["surfaceActive"],
+            "selection": semantic["surfaceSelection"],
+            "surface": semantic["surfaceRaised"],
+        },
+    }
+    return (json.dumps(theme, indent=2) + "\n").encode()
+
+
 def outputs(palette: dict) -> dict[Path, bytes]:
     return {
         ROOT / "darwin/.config/ghostty/themes/kaile": ghostty_theme(palette),
+        ROOT / "base/.config/herdr-app/themes/kaile.json": herdr_app_theme(palette),
         ROOT / "base/.config/nvim/lua/astrotheme/palettes/kaile.lua": nvim_palette(palette),
     }
 
