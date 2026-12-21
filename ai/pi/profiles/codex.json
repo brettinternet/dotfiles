@@ -36,14 +36,6 @@
       "verifier": {
         "model": "openai-codex/gpt-6-luna",
         "thinking": "high"
-      },
-      "pr-watcher": {
-        "model": "openai-codex/gpt-6-luna",
-        "thinking": "low"
-      },
-      "thermo-nuclear-code-quality-review": {
-        "model": "openai-codex/gpt-6-astra",
-        "thinking": "max"
       }
     },
     "modelScope": {

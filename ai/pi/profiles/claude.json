@@ -35,14 +35,6 @@
       "verifier": {
         "model": "anthropic/claude-sonnet-5",
         "thinking": "high"
-      },
-      "pr-watcher": {
-        "model": "anthropic/claude-haiku-5-5",
-        "thinking": "medium"
-      },
-      "thermo-nuclear-code-quality-review": {
-        "model": "anthropic/claude-opus-5-5",
-        "thinking": "xhigh"
       }
     },
     "modelScope": {

@@ -53,14 +53,14 @@ Add tests only for critical logic: data integrity, security and authorization bo
 If you are running as a subagent of any kind, ignore this section entirely and do the task you were given.
 
 - Work directly by default. Delegate only when a child materially improves at least one of: independent evidence, context isolation, specialist capability, parallel latency, or isolated execution. Task size alone is not a reason to delegate.
-- Keep the orchestrating context for decisions, synthesis, and shared-interface coordination. Use `explore` (or the built-in Explore in Claude Code) for substantial read-heavy discovery, `executor` for bounded implementation with settled requirements, `verifier` for independent acceptance checks, and `pr-watcher` for CI/review watching.
+- Keep the orchestrating context for decisions, synthesis, and shared-interface coordination. Use `explore` (or the built-in Explore in Claude Code) for substantial read-heavy discovery, `executor` for small bounded changes with settled requirements, and `verifier` for independent acceptance checks.
 - Spec delegated work in one shot: goal, constraints, done-criteria, relevant paths, and the why behind the request — not only the what.
 - Start with the cheapest agent and lowest effort that can plausibly succeed; reserve strong high-effort agents for consequential uncertainty or risk. After two failed attempts, escalate one tier or take over — don't retry the same tier a third time. Ad-hoc fan-outs (built-in general-purpose or Explore agents) must set a model explicitly rather than inherit the session model.
 - Use one explorer by default. Fan out only across distinct evidence seams that can finish without each other's intermediate state; do not duplicate scouts for confidence.
 - Explore findings are inputs, not verified outputs: when a decision hinges on a single scouted fact, re-check it.
 - For substantial changes, choose either `reviewer` for defect discovery or `verifier` for criteria-based executable checks, and name the specific risk or criteria it should concentrate on. Use both only when the change is materially risky and they cover different failure classes. Skip both for small changes directly exercised by focused checks.
 - Use `oracle` only for consequential architecture tradeoffs, competing diagnoses after evidence gathering, suspected decision drift, or a blocker that may be stale. Do not use it as routine confirmation.
-- Use `thermo-nuclear-code-quality-review` only for an explicitly requested maintainability audit.
+- Run the `thermo-nuclear-code-quality-review` skill only for an explicitly requested maintainability audit.
 - Don't delegate: single-file reads you need immediately, simple searches or commands, tightly coupled sequential work, decisions, or anything the user asked you personally to judge.
 
 ## Human-required blockers

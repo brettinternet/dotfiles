@@ -84,7 +84,7 @@ Blocked commands prompt **Deny / Allow once / Allow for this session**. Session 
 
 ## Agents
 
-`explore`, `executor`, `verifier`, `reviewer`, `oracle`, `pr-watcher`, `thermo-nuclear-code-quality-review`, plus Pi's `researcher`.
+`explore`, `executor`, `verifier`, `reviewer`, `oracle`, plus Pi's `researcher`.
 
 ## Verification
 

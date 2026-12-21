@@ -39,14 +39,6 @@
       "verifier": {
         "model": "openrouter/~anthropic/claude-opus-latest",
         "thinking": "high"
-      },
-      "pr-watcher": {
-        "model": "openrouter/openai/gpt-6-luna",
-        "thinking": "low"
-      },
-      "thermo-nuclear-code-quality-review": {
-        "model": "openrouter/~anthropic/claude-opus-latest",
-        "thinking": "xhigh"
       }
     },
     "modelScope": {

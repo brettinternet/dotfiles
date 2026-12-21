@@ -36,7 +36,7 @@ Before choosing an action, try to disprove each candidate finding against the PR
 
 Confirm each assumption from code you have read: a concrete caller or entry point that produces the trigger; no validation, type, framework, middleware, schema, or test that already prevents or handles it; and no PR description, discussion, or test showing the behavior is intended. Run an existing test or type check when that settles a fact cheaply and the current checkout is clean and at `<head-sha>`.
 
-Then give each surviving finding, with only the PR reference, exact `<head-sha>`, and the finding, to a fresh-context `reviewer` told to refute it from code at `<head-sha>` (not the local working tree), and drop it if they do. Drop any finding that rests on an unconfirmed assumption: a false positive costs more than a missed finding, and asking the author is not a substitute for checking.
+Then give each surviving finding, with only the PR reference, exact `<head-sha>`, and the finding, to a fresh-context `reviewer` told to refute it from code at `<head-sha>` (not the local working tree), and drop it when it returns `REFUTED`. Drop any finding that rests on an unconfirmed assumption: a false positive costs more than a missed finding, and asking the author is not a substitute for checking.
 
 ## Action selection and CI
 

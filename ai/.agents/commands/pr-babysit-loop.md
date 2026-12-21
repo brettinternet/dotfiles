@@ -7,8 +7,8 @@ Repeat `pr-babysit` passes with `$ARGUMENTS` until every selected PR is `READY` 
 
 Between passes, choose the wait mechanism by harness and what is pending:
 
-- In a standalone Pi session (outside `/loop`): use `pr-watcher` (`active-ci`) when pending CI is the only blocker so you wake as soon as CI settles; when only human review is pending, use `wait_then_continue` (15 minutes, bounded by remaining idle time) to release active execution while preserving the session.
-- Outside standalone Pi, or while running inside `/loop`: do not defer; use `pr-watcher` for bounded waits when available, otherwise wait at least five minutes while CI is pending and fifteen minutes while only human review is pending.
+- In a standalone Pi session (outside `/loop`): when pending CI is the only blocker, end the turn on `until` with a side-effect-free condition that exits 0 once no check is pending (`test "$(gh pr checks <n> --repo <owner/repo> --json bucket --jq '[.[] | select(.bucket == "pending")] | length')" = 0`, joined with `||` across PRs, `intervalSeconds: 60`, bounded by the remaining idle time) so you wake as soon as CI settles; when only human review is pending, use `wait_then_continue` (15 minutes, bounded by remaining idle time) to release active execution while preserving the session.
+- Outside standalone Pi, or while running inside `/loop`: do not defer; while CI is pending, block on `gh pr checks <n> --watch --fail-fast` under a command timeout of at least five minutes, and wait fifteen minutes while only human review is pending.
 
 Stop a PR after two hours of inactivity, not two hours since launch. A head change, external review or comment, or actual CI or thread-state transition resets that PR's idle timer. The agent's own comments and review requests and unchanged polling do not reset it. Report an idle timeout as paused awaiting review or CI (or name the actual blocker), not ready.
 

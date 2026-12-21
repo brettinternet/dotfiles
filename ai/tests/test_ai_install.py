@@ -142,7 +142,6 @@ class AiInstallTests(unittest.TestCase):
             "executor",
             "oracle",
             "reviewer",
-            "thermo-nuclear-code-quality-review",
             "verifier",
         ):
             generated = [self.home / directory / f"{role}.md" for directory in shared_harnesses]
@@ -167,9 +166,7 @@ class AiInstallTests(unittest.TestCase):
         for role in (
             "explore",
             "oracle",
-            "pr-watcher",
             "reviewer",
-            "thermo-nuclear-code-quality-review",
             "verifier",
         ):
             codex_agent = tomllib.loads((self.home / f".codex/agents/{role}.toml").read_text())
