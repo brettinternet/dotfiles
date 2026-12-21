@@ -19,7 +19,7 @@ Otherwise use provider-native claims or concurrency controls when available. Whe
 
 When a command works a PR without claiming its item (PR follow-up, review), record a linked PR phase only for PRs it acted on: for `bl` sources, record a handoff as the `bl` skill describes. Other sources record nothing.
 
-When refining an item, preserve product intent and stable IDs. Record a bounded next action, observable acceptance, affected surfaces, and genuine dependencies. Split only independently deliverable work; keep tightly coupled steps together.
+When refining an item, preserve product intent and stable IDs. Record a bounded next action, observable acceptance with a verify recipe per criterion (a command and expected result, or the steps and expected observation), affected surfaces, and genuine dependencies. Split only independently deliverable work; keep tightly coupled steps together.
 
 When unblocking, investigate repository and provider evidence before asking the user. Preserve a blocker only for a real decision, external action, unavailable capability, or unresolved dependency. Record the answer or objective unblock condition where the next agent will find it.
 

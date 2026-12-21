@@ -86,6 +86,34 @@ Blocked commands prompt **Deny / Allow once / Allow for this session**. Session 
 
 `explore`, `executor`, `verifier`, `reviewer`, `oracle`, `pr-watcher`, `thermo-nuclear-code-quality-review`, plus Pi's `researcher`.
 
+## Verification
+
+`backlog-refine` writes a verify recipe into every acceptance criterion, and `backlog-supervise` delivers an item only after a fresh `backlog-verify` session passes it. What differs per project lives in a `Verification` section of that repository's `AGENTS.md`:
+
+```markdown
+## Verification
+
+- Target: local. `hum up --detach` starts db, api, and web; read the web address from `hum status web --json`.
+- Seed: `task db:seed` creates `demo@example.com` / `demo`.
+- Preview: none.
+- Needs a person: Stripe live-mode checks, push notifications on a device.
+```
+
+A project with per-PR previews names where the URL comes from instead (`Target: preview; URL from the Vercel check on the PR`). Without the section, verifiers fall back to recipes and test runners.
+
+A local target is only trustworthy when each worktree has its own ports and data. Generate them in the project's `.config/wt.toml` and let Hum read the result through `environment.files`:
+
+```toml
+[pre-start]
+env = "printf 'PORT=%s\nDATABASE_URL=postgres://localhost/app_%s\n' {{ branch | hash_port }} {{ branch | sanitize_db }} > .env.local"
+db = "createdb -T app_dev app_{{ branch | sanitize_db }}"
+
+[post-remove]
+db = "dropdb --if-exists app_{{ branch | sanitize_db }}"
+```
+
+Keep `.env.local` out of `.worktreeinclude`, or every worktree inherits the primary checkout's port.
+
 ## Named launches
 
 ```sh
