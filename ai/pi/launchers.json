@@ -1,10 +1,10 @@
 {
   "fast": {
-    "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
     "thinking": "high"
   },
   "oracle": {
-    "model": "anthropic/claude-opus-5-5",
+    "model": "anthropic/claude-opus-5-6",
     "thinking": "xhigh"
   },
   "solo": {

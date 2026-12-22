@@ -1,28 +1,28 @@
 {
   "defaultProvider": "openai-codex",
-  "defaultModel": "gpt-6.1-sol",
+  "defaultModel": "gpt-6.2-sol",
   "defaultThinkingLevel": "medium",
   "enabledModels": [
     "openai-codex/gpt-6-luna",
-    "openai-codex/gpt-6.1-sol",
-    "openai-codex/gpt-6-astra",
-    "anthropic/claude-opus-5-5"
+    "openai-codex/gpt-6.2-sol",
+    "openai-codex/gpt-6.3-astra",
+    "anthropic/claude-opus-5-6"
   ],
   "subagents": {
-    "defaultModel": "openai-codex/gpt-6.1-sol",
+    "defaultModel": "openai-codex/gpt-6.2-sol",
     "defaultProvider": "openai-codex",
     "defaultThinking": "medium",
     "agentOverrides": {
       "researcher": {
-        "model": "openai-codex/gpt-6.1-sol",
+        "model": "openai-codex/gpt-6.2-sol",
         "thinking": "medium"
       },
       "reviewer": {
-        "model": "openai-codex/gpt-6-astra",
+        "model": "openai-codex/gpt-6.3-astra",
         "thinking": "medium"
       },
       "oracle": {
-        "model": "openai-codex/gpt-6-astra",
+        "model": "openai-codex/gpt-6.3-astra",
         "thinking": "xhigh"
       },
       "explore": {

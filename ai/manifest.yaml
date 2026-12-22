@@ -11,23 +11,23 @@ piLaunchers:
 # Omit `context` on models whose native window is smaller.
 models:
   codex-sol:
-    id: openai-codex/gpt-6.1-sol
+    id: openai-codex/gpt-6.2-sol
     context: conservative
   codex-luna:
     id: openai-codex/gpt-6-luna
     context: conservative
   codex-astra:
-    id: openai-codex/gpt-6-astra
+    id: openai-codex/gpt-6.3-astra
     context: conservative
 
   claude-fable:
-    id: anthropic/claude-fable-5-1
+    id: anthropic/claude-fable-5-2
     context: extended
   claude-opus:
-    id: anthropic/claude-opus-5-5
+    id: anthropic/claude-opus-5-6
     context: extended
   claude-sonnet:
-    id: anthropic/claude-sonnet-5
+    id: anthropic/claude-sonnet-5-6
     context: extended
   claude-haiku:
     id: anthropic/claude-haiku-5-5
@@ -37,13 +37,13 @@ models:
     id: openrouter/google/gemini-4-neon
     context: extended
   or-sonnet:
-    id: openrouter/anthropic/claude-sonnet-5.5
+    id: openrouter/anthropic/claude-sonnet-5.6
     context: extended
   or-sol:
     id: openrouter/openai/gpt-6.2-sol
     context: conservative
   or-astra:
-    id: openrouter/openai/gpt-6.2-astra
+    id: openrouter/openai/gpt-6.3-astra
     context: conservative
   or-luna:
     id: openrouter/openai/gpt-6-luna
@@ -52,10 +52,10 @@ models:
     id: openrouter/~anthropic/claude-opus-latest
     context: extended
   or-flash:
-    id: openrouter/deepseek/deepseek-v4.1-flash-1017
+    id: openrouter/deepseek/deepseek-v4.1-flash-1214
     context: extended
   or-glm:
-    id: openrouter/z-ai/glm-5.3
+    id: openrouter/z-ai/glm-5.4
     context: extended
 
 # Each pair is [model alias, Pi thinking level].
