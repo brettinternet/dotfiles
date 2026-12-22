@@ -30,7 +30,9 @@ bl new 'Outcome title !high #label <BL-7 ^BL-1 ~m-1' --ac 'AC text' --json
 printf '%s\n' 'Context and scope' | bl new 'Outcome title' --body - --json
 bl set ID priority=high label+=bug blocked_by+=BL-7 assignees=@me --if-version V --json
 bl note ID 'Progress evidence' --if-version V --json
-bl ac ID check 1 --evidence 'cmd: result' --if-version V --json
+bl ac ID check 1 --if-version V --json -- go test ./pkg -run TestName
+bl ac ID check 2 --evidence 'no command applies: what was observed' --if-version V --json
+bl proof ID --json
 bl ac ID uncheck 1 --if-version V --json
 bl ac ID add 'New criterion' --json
 bl ac ID rm 2 --if-version V --json

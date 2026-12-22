@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 This skill defines how a change is verified against its acceptance criteria. The invoking command owns selection, where the verdict is recorded, and what happens next.
 
-Verification tries to fail the implementation, not confirm it. It never edits source, commits, pushes, or changes criteria. Verify one exact commit and name its SHA. Treat the implementer's evidence, notes, handoffs, and PR text as claims, not evidence.
+Verification tries to fail the implementation, not confirm it. It never edits source, commits, pushes, or rewrites criteria; the invoking command says what it may record. Verify one exact commit and name its SHA. Treat the implementer's evidence, notes, handoffs, and PR text as claims, not evidence.
 
 ## Verification target
 
