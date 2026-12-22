@@ -12,6 +12,7 @@
     }
   },
   "minimum_contrast": 1,
+  "pane_scrollbars": false,
   "sounds": {
     "enabled": true
   },
@@ -20,5 +21,5 @@
   "terminal_rtl": false,
   "terminal_scroll_speed": 1,
   "theme": "kaile",
-  "zoom": 1.2
+  "zoom": 1
 }
