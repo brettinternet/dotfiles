@@ -3,7 +3,7 @@
   "title": "Minimal",
   "type": "row",
   "titlebar": "none",
-  "traffic_lights": [12, 10],
+  "traffic_lights": [-200, 10],
   "background": "chrome",
   "movable": false,
   "terminal_padding": [6, 10],
@@ -22,13 +22,6 @@
       "max": 360,
       "resizable": false,
       "children": [
-        {
-          "id": "sidebar-top",
-          "type": "block",
-          "size": { "px": 32 },
-          "window_drag": true,
-          "content": { "mod": "minimal-tabs", "props": { "spacer": true } }
-        },
         {
           "id": "sidebar-body",
           "type": "block",

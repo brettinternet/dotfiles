@@ -126,7 +126,7 @@ export default class MinimalSide extends View {
       .flex_1()
       .min_h(0)
       .px(6)
-      .py(4)
+      .py(8)
       .gap(1)
       .overflow_y_scrollbar()
       .mode("hover")
