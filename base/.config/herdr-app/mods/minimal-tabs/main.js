@@ -58,6 +58,8 @@ const PREFIX_ACTIONS = {
   ".": ["pane.rename"],
   "shift-,": ["space.rename"],
   c: ["tab.new"],
+  m: ["pane-actions.move-pane-to-tab"],
+  "shift-m": ["pane-actions.move-pane-to-space"],
   p: ["tab.prev"],
   n: ["tab.next"],
   "shift-x": ["pane-actions.close-pane"],

@@ -8,6 +8,7 @@ import {
   openOverlay,
   panes,
   run,
+  setShared,
   settings,
   spaces,
 } from "herdr";
@@ -151,6 +152,14 @@ export default class PaneActions extends View {
         }
         break;
       }
+      case "move-pane-to-tab": {
+        this.openPaneMover("tab");
+        break;
+      }
+      case "move-pane-to-space": {
+        this.openPaneMover("space");
+        break;
+      }
       case "equalize-panes": {
         await this.equalizePanes(cx);
         break;
@@ -211,6 +220,70 @@ export default class PaneActions extends View {
         break;
       }
     }
+  }
+
+  openPaneMover(mode) {
+    const f = focused();
+    const allPanes = panes();
+    const activeSpace = spaces().find((s) => s.active);
+    const activeTab = activeSpace?.tabs.find((t) => t.active);
+    const pane =
+      (f?.pane ? allPanes.find((p) => p.pane === f.pane) : null) ??
+      allPanes.find((p) => p.focused) ??
+      (activeTab ? allPanes.find((p) => p.tab === activeTab.id) : null);
+    const space =
+      spaces().find((s) => s.tabs.some((t) => t.id === pane?.tab)) ??
+      activeSpace;
+    const terminal = pane?.terminal ?? f?.terminal ?? null;
+    const tabId = pane?.tab ?? activeTab?.id ?? null;
+
+    if (!terminal || !space || !tabId) {
+      notify({
+        title: "Cannot move pane",
+        body: "Only terminal panes can be moved.",
+        level: "info",
+      });
+      return;
+    }
+
+    if (mode === "tab") {
+      const otherTabs = space.tabs.filter((t) => t.id !== tabId);
+      const tabPaneCount = allPanes.filter((p) => p.tab === tabId).length;
+      if (otherTabs.length === 0 && tabPaneCount <= 1) {
+        notify({
+          title: "No target tab",
+          body: "Open another tab or split this tab first.",
+          level: "info",
+        });
+        return;
+      }
+    } else {
+      const machine = space.machine ?? "";
+      const otherSpaces = spaces().filter(
+        (s) => (s.machine ?? "") === machine && s.id !== space.id,
+      );
+      const spacePaneCount = allPanes.filter((p) =>
+        space.tabs.some((t) => t.id === p.tab),
+      ).length;
+      if (otherSpaces.length === 0 && spacePaneCount <= 1) {
+        notify({
+          title: "No target space",
+          body: "No other space on this machine.",
+          level: "info",
+        });
+        return;
+      }
+    }
+
+    setShared("pane-mover.request", {
+      mode,
+      terminal,
+      pane: pane?.pane ?? f?.pane ?? null,
+      spaceId: space.id,
+      tabId,
+      machine: space.machine ?? null,
+    });
+    run("mod.open", { name: "pane-mover" });
   }
 
   async equalizePanes(cx) {

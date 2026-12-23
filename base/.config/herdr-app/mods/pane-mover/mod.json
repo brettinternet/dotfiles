@@ -1,0 +1,11 @@
+{
+  "title": "Move pane",
+  "place": "none",
+  "overlay": {
+    "kind": "popup",
+    "at": "top",
+    "offset": 40,
+    "width": 560,
+    "height": 0.72
+  }
+}

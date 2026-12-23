@@ -33,6 +33,18 @@
       "words": "machine remote host last end 0 space workspace"
     },
     {
+      "title": "Move pane to tab",
+      "command": "pane-actions.move-pane-to-tab",
+      "group": "Panes",
+      "words": "pane move tab send transfer"
+    },
+    {
+      "title": "Move pane to space",
+      "command": "pane-actions.move-pane-to-space",
+      "group": "Panes",
+      "words": "pane move space workspace send transfer"
+    },
+    {
       "title": "Equalize panes",
       "command": "pane-actions.equalize-panes",
       "group": "Panes",
