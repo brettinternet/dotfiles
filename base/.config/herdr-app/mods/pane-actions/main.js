@@ -41,6 +41,8 @@ export default class PaneActions extends View {
   init(_props, cx) {
     this.tabFocus = new Map();
     this.pendingSwap = null;
+    this.lastActiveSpace = null;
+    this.lastSpacesByMachine = new Map();
     if (checking()) return;
     cx.spawn(async (cx) => {
       for (;;) {
@@ -59,6 +61,46 @@ export default class PaneActions extends View {
       entry.current = f.pane;
       this.tabFocus.set(f.tab, entry);
     }
+  }
+
+  trackSpaces() {
+    if (checking()) return;
+    const list = spaces();
+    const ids = new Set(list.map((s) => s.id));
+    let active = list.find((s) => s.active) ?? null;
+
+    if (this.lastActiveSpace && !ids.has(this.lastActiveSpace.id)) {
+      const { id: closedId, machine } = this.lastActiveSpace;
+      const sameMachine = list.filter((s) => (s.machine ?? "") === machine);
+      if (sameMachine.length > 0) {
+        const prevOrder = this.lastSpacesByMachine.get(machine) ?? [];
+        const closedIdx = prevOrder.indexOf(closedId);
+        const targetIdx =
+          closedIdx >= 0
+            ? Math.min(Math.max(0, closedIdx - 1), sameMachine.length - 1)
+            : sameMachine.length - 1;
+        const target = sameMachine[targetIdx];
+        if (target && active?.id !== target.id) {
+          run("space.select", { id: target.id });
+          active = target;
+        }
+      }
+    }
+
+    const byMachine = new Map();
+    for (const s of list) {
+      const key = s.machine ?? "";
+      let group = byMachine.get(key);
+      if (!group) {
+        group = [];
+        byMachine.set(key, group);
+      }
+      group.push(s.id);
+    }
+    this.lastSpacesByMachine = byMachine;
+    this.lastActiveSpace = active
+      ? { id: active.id, machine: active.machine ?? "" }
+      : null;
   }
 
   completePendingSwap() {
@@ -477,6 +519,7 @@ export default class PaneActions extends View {
 
   render() {
     this.trackFocus();
+    this.trackSpaces();
     this.completePendingSwap();
     return div();
   }
