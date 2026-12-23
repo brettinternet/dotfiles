@@ -3,6 +3,7 @@
   "font": "Ioskeley Mono Term",
   "font_ligatures": false,
   "font_size": 16,
+  "font_weight": 400,
   "layouts": {
     "custom": {
       "sidebar_button": "hide"
