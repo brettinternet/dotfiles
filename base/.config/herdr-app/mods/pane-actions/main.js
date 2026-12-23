@@ -91,10 +91,14 @@ export default class PaneActions extends View {
         const visibleTabs = (active?.tabs ?? []).filter((t) => !t.settled);
         const tabId = f?.tab ?? visibleTabs.find((t) => t.active)?.id;
         const tabPanes = tabId ? panes().filter((p) => p.tab === tabId) : [];
+        const paneId =
+          f?.pane ?? tabPanes.find((p) => p.focused)?.pane ?? tabPanes[0]?.pane;
         if (active && visibleTabs.length <= 1 && tabPanes.length <= 1) {
           run("space.close", { id: active.id, confirmed: true });
+        } else if (paneId) {
+          run("pane.close", { pane: paneId });
         } else {
-          run("pane.close");
+          run("pane.close", {});
         }
         break;
       }

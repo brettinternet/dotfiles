@@ -1,5 +1,5 @@
 {
-  "copy_on_select": false,
+  "copy_on_select": true,
   "font": "Ioskeley Mono Term",
   "font_ligatures": false,
   "font_size": 16,
@@ -17,7 +17,7 @@
     "enabled": true
   },
   "terminal_cell_width": 1,
-  "terminal_line_height": 1,
+  "terminal_line_height": 1.1,
   "terminal_rtl": false,
   "terminal_scroll_speed": 1,
   "theme": "kaile",

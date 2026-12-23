@@ -69,7 +69,7 @@
                       "focus": { "width": 1, "color": "accent" },
                       "focus_lone": false,
                       "lone": false,
-                      "veil": 0.12,
+                      "veil": 0.2,
                       "header": {
                         "content": { "mod": "minimal-pane" },
                         "height": 22

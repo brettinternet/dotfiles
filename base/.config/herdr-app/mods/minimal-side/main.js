@@ -462,9 +462,21 @@ export default class MinimalSide extends View {
                   .when(hasDiff, (meta) =>
                     meta.child(
                       h_flex()
+                        .id(`min-space-diff-${s.id}`)
                         .flex_none()
                         .gap(4)
+                        .px(3)
+                        .rounded(3)
                         .items_center()
+                        .hover((el) => el.bg(t.hover))
+                        .on_mouse_down("left", (_e, cx) => {
+                          cx.stop_propagation();
+                        })
+                        .on_mouse_up("left", (_e, cx) => {
+                          cx.stop_propagation();
+                          if (!s.active) run("space.select", { id: s.id });
+                          run("mod.open", { name: "changes" });
+                        })
                         .when(add > 0, (d) =>
                           d.child(div().text_color(t.ansi2).child(`+${add}`)),
                         )

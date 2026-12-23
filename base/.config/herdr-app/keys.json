@@ -154,6 +154,7 @@
     "ctrl-a w": "mod.open:worktrunk",
     "ctrl-a t": "pane-actions.popup-shell",
     "ctrl-a g": "pane-actions.popup-lazygit",
+    "ctrl-a shift-g": "mod.open:changes",
     "ctrl-a u": "pane-actions.popup-gdu"
   },
   "terminal": {
