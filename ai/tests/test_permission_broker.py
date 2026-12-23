@@ -195,6 +195,52 @@ class PermissionBrokerTests(unittest.TestCase):
             stop.set()
             thread.join(timeout=2)
 
+    def test_defers_to_live_supervisor_parent_agent(self) -> None:
+        sock_path = Path(self.tmpdir.name) / "herdr-parent.sock"
+        stop = threading.Event()
+        terminals = {
+            "t4k": {"address": "t4k", "state": "live", "parent": "t21"},
+            "t21": {"address": "t21", "state": "live", "parent": None, "status": {"state": "done"}},
+        }
+
+        def serve():
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
+                srv.bind(str(sock_path))
+                srv.listen(8)
+                srv.settimeout(0.2)
+                while not stop.is_set():
+                    try:
+                        conn, _ = srv.accept()
+                    except TimeoutError:
+                        continue
+                    with conn:
+                        line = conn.recv(65536).decode("utf-8").splitlines()[0]
+                        req = json.loads(line)
+                        result = terminals.get(req["params"].get("terminal"))
+                        conn.sendall(
+                            (json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}) + "\n").encode("utf-8")
+                        )
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            with _MockBrokerServer(lambda *_: (200, {"hookSpecificOutput": {"decision": {"behavior": "allow"}}})) as mock:
+                env = {
+                    "AGENT_BROKER_CONFIG": str(Path(self.tmpdir.name) / "missing.json"),
+                    "AGENT_INBOX_URL": f"http://127.0.0.1:{mock.port}",
+                    "AGENT_INBOX_TOKEN": "tok-secret",
+                    "HC_TERMINAL_ID": "t4k",
+                    "HC_TERMINAL_SOCKET": str(sock_path),
+                }
+                result = self.mod.handle_permission_request(
+                    {"tool_name": "Bash", "tool_input": {"command": "ls"}}, env
+                )
+                self.assertEqual({}, result)
+                self.assertEqual([], mock.requests)
+        finally:
+            stop.set()
+            thread.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()

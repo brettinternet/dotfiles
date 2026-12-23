@@ -891,13 +891,73 @@ describe("dcg user approval", () => {
     );
 
     expect(decision.deny).toBe(false);
-    expect(lifecycle).toEqual([
+    expect(lifecycle.filter((entry) => entry.event === "herdr:blocked")).toEqual([
       {
         event: "herdr:blocked",
         value: { active: true, label: "Destructive Git approval required", scope: "root" },
       },
       { event: "herdr:blocked", value: { active: false, scope: "root" } },
     ]);
+    expect(lifecycle.map((entry) => entry.event)).toEqual([
+      "herdr:blocked",
+      "ask-user-question:open",
+      "ask-user-question:close",
+      "herdr:blocked",
+    ]);
+  });
+
+  test("races remote broker approvals against local confirm UI and fails closed on unknown choices", async () => {
+    const blocked = {
+      deny: true,
+      reason: "force push requires explicit user approval.",
+      ruleId: "core.git:force-push",
+    };
+
+    const closedEvents: Array<Record<string, unknown>> = [];
+    let aborted = false;
+    const approved = await applyUserApproval(
+      blocked,
+      "git push --force",
+      {
+        hasUI: true,
+        ui: {
+          confirm: async (_title, _msg, opts) =>
+            await new Promise<boolean>((resolve) => {
+              opts?.signal?.addEventListener("abort", () => {
+                aborted = true;
+                resolve(false);
+              });
+            }),
+        },
+      },
+      {
+        emit(event, value) {
+          if (event === "ask-user-question:open") {
+            const payload = value as {
+              questions: Array<{ allowText?: boolean; options: Array<{ label: string }> }>;
+              resolveRemote: (res: { cancelled: boolean; answers: Array<{ selected: string[] }> }) => boolean;
+            };
+            expect(payload.questions[0]?.allowText).toBe(false);
+            // Unknown option must be rejected (fail-closed)
+            expect(
+              payload.resolveRemote({ cancelled: false, answers: [{ selected: ["Allow forever"] }] }),
+            ).toBe(false);
+            // Exact option wins the race while local confirm UI is open and aborts it
+            queueMicrotask(() => {
+              expect(
+                payload.resolveRemote({ cancelled: false, answers: [{ selected: ["Allow once"] }] }),
+              ).toBe(true);
+            });
+          } else if (event === "ask-user-question:close") {
+            closedEvents.push(value as Record<string, unknown>);
+          }
+        },
+      },
+    );
+
+    expect(aborted).toBe(true);
+    expect(approved.deny).toBe(false);
+    expect(closedEvents[0]?.resolvedBy).toBe("remote");
   });
 
   test("blocks destructive Git operations when approval is declined or unavailable", async () => {

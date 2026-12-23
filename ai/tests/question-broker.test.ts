@@ -183,4 +183,65 @@ describe("question-broker Pi extension", () => {
     expect(deletes.length).toBe(1);
     expect(deletes[0]).toContain("reason=answered_at_desk");
   });
+
+  test("defers to live supervisor parent agent in herdr-core, but escalates when parent is a plain shell or dead", async () => {
+    const fetchCalls: string[] = [];
+    const fakeFetch = (async (input: string | URL | Request) => {
+      fetchCalls.push(String(input));
+      return new Response(JSON.stringify({ status: "cancelled" }), { status: 200 });
+    }) as typeof fetch;
+
+    const terminals: Record<string, Record<string, unknown>> = {
+      t4k: { address: "t4k", state: "live", parent: "t21", status: { state: "blocked" } },
+      t21: { address: "t21", state: "live", parent: null, status: { state: "done", app: "pi" } },
+      t1m: { address: "t1m", state: "live", parent: null, status: null },
+      t5x: { address: "t5x", state: "live", parent: "t1m", status: { state: "blocked" } },
+    };
+    const fakeRpc = async (_sock: string, _method: string, params: Record<string, unknown>) =>
+      terminals[String(params.terminal)];
+
+    // Child of live Pi supervisor (`t21` in status=done) must NOT submit to remote broker.
+    const supervised = makeFakePi();
+    questionBrokerExtension(supervised.pi as never, {
+      env: {
+        AGENT_BROKER_CONFIG: "/nonexistent/agent-broker.json",
+        AGENT_INBOX_URL: "https://broker.example.com",
+        AGENT_INBOX_TOKEN: "tok-123",
+        HC_TERMINAL_ID: "t4k",
+        HC_TERMINAL_SOCKET: "/dev/null",
+      },
+      fetchFn: fakeFetch,
+      rpcFn: fakeRpc,
+    });
+    supervised.emitEvent("ask-user-question:open", {
+      toolCallId: "tc-child",
+      questions: SAMPLE_QUESTIONS,
+      signal: new AbortController().signal,
+      resolveRemote: () => true,
+    } satisfies AskOpenEvent);
+    await Bun.sleep(20);
+    expect(fetchCalls.length).toBe(0);
+
+    // Agent launched from a plain zsh shell (`t1m` has status=null) MUST still escalate.
+    const fromShell = makeFakePi();
+    questionBrokerExtension(fromShell.pi as never, {
+      env: {
+        AGENT_BROKER_CONFIG: "/nonexistent/agent-broker.json",
+        AGENT_INBOX_URL: "https://broker.example.com",
+        AGENT_INBOX_TOKEN: "tok-123",
+        HC_TERMINAL_ID: "t5x",
+        HC_TERMINAL_SOCKET: "/dev/null",
+      },
+      fetchFn: fakeFetch,
+      rpcFn: fakeRpc,
+    });
+    fromShell.emitEvent("ask-user-question:open", {
+      toolCallId: "tc-shell",
+      questions: SAMPLE_QUESTIONS,
+      signal: new AbortController().signal,
+      resolveRemote: () => true,
+    } satisfies AskOpenEvent);
+    await Bun.sleep(20);
+    expect(fetchCalls.length).toBeGreaterThan(0);
+  });
 });

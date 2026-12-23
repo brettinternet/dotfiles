@@ -248,6 +248,35 @@ def run_herdr_doc_broker(
     return make_deny("Federated approval request timed out (fail-closed)")
 
 
+LIVE_SUPERVISOR_STATES = {"working", "idle", "done", "blocked"}
+
+
+def has_live_supervisor_parent(cfg: dict[str, Any], env: dict[str, str]) -> bool:
+    pane_id = cfg.get("pane_id") or ""
+    if not pane_id or parse_bool(env.get("AGENT_BROKER_IGNORE_PARENT"), False):
+        return False
+    sock_path = resolve_herdr_core_socket(env)
+    if sock_path is None:
+        return False
+    try:
+        self_term = herdr_rpc(sock_path, "terminal.get", {"terminal": pane_id}, timeout=1.0)
+        parent_addr = (
+            self_term.get("parent", "").strip()
+            if isinstance(self_term, dict) and isinstance(self_term.get("parent"), str)
+            else ""
+        )
+        if not parent_addr:
+            return False
+        parent = herdr_rpc(sock_path, "terminal.get", {"terminal": parent_addr}, timeout=1.0)
+        if not isinstance(parent, dict) or parent.get("state") != "live":
+            return False
+        status = parent.get("status")
+        parent_state = status.get("state") if isinstance(status, dict) else None
+        return parent_state in LIVE_SUPERVISOR_STATES
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def handle_permission_request(
     event: dict[str, Any],
     env: dict[str, str] | None = None,
@@ -255,6 +284,8 @@ def handle_permission_request(
     effective_env = env if env is not None else dict(os.environ)
     cfg = resolve_config(effective_env)
     if not cfg["enabled"]:
+        return {}
+    if has_live_supervisor_parent(cfg, effective_env):
         return {}
 
     tool_name = str(event.get("tool_name") or "").strip()

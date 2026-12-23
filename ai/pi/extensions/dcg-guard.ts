@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 type ApprovalContext = {
   hasUI: boolean;
-  ui: { confirm(title: string, message: string): Promise<boolean> };
+  ui: { confirm(title: string, message: string, opts?: { signal?: AbortSignal }): Promise<boolean> };
 };
 
 type ToolCallContext = ApprovalContext & {
@@ -18,7 +18,7 @@ type ToolCallContext = ApprovalContext & {
     getEntries(): Array<{ type: string; customType?: string; data?: unknown }>;
   };
   ui: ApprovalContext["ui"] & {
-    select(title: string, options: string[]): Promise<string | undefined>;
+    select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
     notify(message: string, type?: "info" | "error"): void;
   };
 };
@@ -26,6 +26,48 @@ type ToolCallContext = ApprovalContext & {
 type ApprovalEvents = {
   emit(event: string, value: unknown): void;
 };
+
+async function raceRemotePrompt<T>(
+  events: ApprovalEvents | undefined,
+  header: string,
+  question: string,
+  options: Array<{ label: string; description: string }>,
+  runLocal: (signal: AbortSignal) => Promise<T>,
+  mapRemote: (selected: string[]) => T | undefined,
+): Promise<T> {
+  if (!events) return runLocal(new AbortController().signal);
+  const toolCallId = `dcg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const localAbort = new AbortController();
+  const brokerAbort = new AbortController();
+  let remoteWinner: { value: T } | undefined;
+
+  events.emit("ask-user-question:open", {
+    toolCallId,
+    questions: [{ header, question, options, multiSelect: false, allowText: false }],
+    signal: brokerAbort.signal,
+    resolveRemote: (result: { cancelled?: boolean; answers?: Array<{ selected?: string[] }> }) => {
+      if (remoteWinner || brokerAbort.signal.aborted || result?.cancelled) return false;
+      const selected = result?.answers?.[0]?.selected ?? [];
+      const mapped = mapRemote(selected);
+      if (mapped === undefined) return false;
+      remoteWinner = { value: mapped };
+      localAbort.abort();
+      return true;
+    },
+  });
+
+  try {
+    if (remoteWinner) return remoteWinner.value;
+    const localValue = await runLocal(localAbort.signal);
+    return remoteWinner ? remoteWinner.value : localValue;
+  } finally {
+    brokerAbort.abort();
+    events.emit("ask-user-question:close", {
+      toolCallId,
+      resolvedBy: remoteWinner ? "remote" : "local",
+    });
+  }
+}
 
 type ExtensionAPI = {
   events: ApprovalEvents;
@@ -1162,9 +1204,23 @@ export async function applyUserApproval(
     const detail = decision.explanation && !decision.reason.includes(decision.explanation)
       ? `${decision.reason}\n\n${decision.explanation.slice(0, 600)}`
       : decision.reason;
-    const approved = await ctx.ui.confirm(
-      isGit ? "Allow destructive Git operation?" : "Allow unverified shell command?",
-      `${detail}\n\nCommand:\n${command}`,
+    const title = isGit ? "Allow destructive Git operation?" : "Allow unverified shell command?";
+    const message = `${detail}\n\nCommand:\n${command}`;
+    const approved = await raceRemotePrompt(
+      events,
+      isGit ? "Git approval" : "Shell approval",
+      `${title}\n${message}`,
+      [
+        { label: "Deny", description: "Block this command" },
+        { label: "Allow once", description: "Run this command once" },
+      ],
+      (signal) => ctx.ui.confirm(title, message, { signal }),
+      (selected) => {
+        if (selected.length !== 1) return undefined;
+        if (selected[0] === "Allow once") return true;
+        if (selected[0] === "Deny") return false;
+        return undefined;
+      },
     );
     return approved ? ALLOW : { deny: true, reason: "Blocked by user." };
   } finally {
@@ -1348,9 +1404,19 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE) {
       pi.events.emit("herdr:blocked", { active: true, label: "Directory access approval required", scope: "root" });
       let choice: string | undefined;
       try {
-        choice = await ctx.ui.select(
-          `Allow directory access to ${root}?\nCommand: ${String((input as { command: string }).command)}\nDestructive-command checks remain enabled.`,
-          ["Deny", "Allow once", "Allow for this session"],
+        const promptTitle = `Allow directory access to ${root}?\nCommand: ${String((input as { command: string }).command)}\nDestructive-command checks remain enabled.`;
+        const choices = ["Deny", "Allow once", "Allow for this session"];
+        choice = await raceRemotePrompt(
+          pi.events,
+          "Directory access",
+          promptTitle,
+          [
+            { label: "Deny", description: "Block this command" },
+            { label: "Allow once", description: "Allow this directory for this command only" },
+            { label: "Allow for this session", description: "Allow this directory for the rest of this Pi session" },
+          ],
+          (signal) => ctx.ui.select(promptTitle, choices, { signal }),
+          (selected) => (selected.length === 1 && choices.includes(selected[0]!) ? selected[0] : undefined),
         );
       } finally {
         pi.events.emit("herdr:blocked", { active: false, scope: "root" });

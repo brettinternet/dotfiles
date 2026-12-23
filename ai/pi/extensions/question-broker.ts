@@ -35,6 +35,7 @@ export interface AskQuestion {
   header: string;
   options: AskOption[];
   multiSelect?: boolean;
+  allowText?: boolean;
 }
 
 export interface AskAnswer {
@@ -291,14 +292,14 @@ function buildBrokerPayload(
   return {
     request_id: requestId,
     questions: questions.map((item) => ({
-      header: item.header,
-      question: item.question,
+      header: item.header.trim().slice(0, 48),
+      question: item.question.trim().slice(0, 1200),
       options: item.options.map((option) => ({
-        label: option.label,
-        description: option.description,
+        label: option.label.trim().slice(0, 120),
+        description: option.description.trim().slice(0, 400),
       })),
       multiSelect: Boolean(item.multiSelect),
-      allowText: true,
+      allowText: item.allowText ?? true,
     })),
     machine: cfg.machine,
     agent: cfg.agent,
@@ -466,16 +467,51 @@ function startHerdrDocQuestionBroker(
   };
 }
 
+const LIVE_SUPERVISOR_STATES = new Set(["working", "idle", "done", "blocked"]);
+
+interface HerdrTerminalSummary {
+  state?: string;
+  parent?: string | null;
+  status?: { state?: string } | null;
+}
+
+export async function hasLiveSupervisorParent(
+  paneId: string | undefined,
+  env: Record<string, string | undefined>,
+  rpcFn: typeof herdrRpc = herdrRpc,
+): Promise<boolean> {
+  if (!paneId || parseBool(env.AGENT_BROKER_IGNORE_PARENT, false)) return false;
+  const socketPath = resolveHerdrCoreSocket(env);
+  if (!socketPath) return false;
+  try {
+    const self = (await rpcFn(socketPath, "terminal.get", { terminal: paneId }, 1_000)) as
+      | HerdrTerminalSummary
+      | undefined;
+    const parentAddr = typeof self?.parent === "string" ? self.parent.trim() : "";
+    if (!parentAddr) return false;
+    const parent = (await rpcFn(socketPath, "terminal.get", { terminal: parentAddr }, 1_000)) as
+      | HerdrTerminalSummary
+      | undefined;
+    if (!parent || parent.state !== "live") return false;
+    const parentState = parent.status?.state;
+    return typeof parentState === "string" && LIVE_SUPERVISOR_STATES.has(parentState);
+  } catch {
+    return false;
+  }
+}
+
 export default function questionBrokerExtension(
   pi: ExtensionAPI,
   options?: {
     env?: Record<string, string | undefined>;
     fetchFn?: typeof fetch;
+    rpcFn?: typeof herdrRpc;
   },
 ): void {
   const active = new Map<string, ActiveBrokerSession>();
   const env = options?.env ?? process.env;
   const fetchFn = options?.fetchFn ?? fetch;
+  const rpcFn = options?.rpcFn ?? herdrRpc;
 
   pi.events.on("ask-user-question:open", (raw: unknown) => {
     const event = raw as AskOpenEvent | undefined;
@@ -485,15 +521,40 @@ export default function questionBrokerExtension(
     const cfg = resolveBrokerConfig(env);
     if (!cfg.enabled) return;
 
-    let session: ActiveBrokerSession | undefined;
-    if ((cfg.transport === "auto" || cfg.transport === "http") && cfg.baseUrl && cfg.token) {
-      session = startHttpQuestionBroker(event, cfg, fetchFn);
-    } else if (cfg.transport === "herdr-doc") {
-      session = startHerdrDocQuestionBroker(event, cfg, env);
-    }
-    if (session) {
-      active.set(event.toolCallId, session);
-    }
+    let cancelledBeforeStart = false;
+    const placeholder: ActiveBrokerSession = {
+      cancel: () => {
+        cancelledBeforeStart = true;
+      },
+    };
+    active.set(event.toolCallId, placeholder);
+
+    void (async () => {
+      if (await hasLiveSupervisorParent(cfg.paneId, env, rpcFn)) {
+        if (active.get(event.toolCallId) === placeholder) {
+          active.delete(event.toolCallId);
+        }
+        return;
+      }
+      if (cancelledBeforeStart || event.signal.aborted) {
+        if (active.get(event.toolCallId) === placeholder) {
+          active.delete(event.toolCallId);
+        }
+        return;
+      }
+
+      let session: ActiveBrokerSession | undefined;
+      if ((cfg.transport === "auto" || cfg.transport === "http") && cfg.baseUrl && cfg.token) {
+        session = startHttpQuestionBroker(event, cfg, fetchFn);
+      } else if (cfg.transport === "herdr-doc") {
+        session = startHerdrDocQuestionBroker(event, cfg, env);
+      }
+      if (session) {
+        active.set(event.toolCallId, session);
+      } else if (active.get(event.toolCallId) === placeholder) {
+        active.delete(event.toolCallId);
+      }
+    })();
   });
 
   pi.events.on("ask-user-question:close", (raw: unknown) => {
