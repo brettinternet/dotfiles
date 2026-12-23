@@ -44,6 +44,7 @@ const UNSHIFT = {
   "?": "/",
   "{": "[",
   "}": "]",
+  "~": "`",
 };
 
 const PREFIX_ACTIONS = {
@@ -104,7 +105,8 @@ const PREFIX_ACTIONS = {
   "shift-8": ["space.select", { index: 8 }],
   "shift-9": ["space.select", { index: 9 }],
   "shift-0": ["pane-actions.focus-last-space"],
-  "`": ["last-workspace.toggle"],
+  "`": ["pane-actions.last-pane"],
+  "shift-`": ["last-workspace.toggle"],
   "shift-left": ["pane.swap", { direction: "left" }],
   "shift-right": ["pane.swap", { direction: "right" }],
   "shift-up": ["pane.swap", { direction: "up" }],
@@ -194,7 +196,12 @@ export default class MinimalTabs extends View {
           const command = await nextCommand();
           if (command === "prefix") {
             if (this.prefixActive) {
+              const target = this.returnTerminal;
               this.exitPrefix(cx, true);
+              run("terminal.send_key", {
+                keys: "ctrl-a",
+                ...(target ? { terminal: target } : {}),
+              });
             } else {
               this.enterPrefix(cx);
             }
@@ -237,15 +244,29 @@ export default class MinimalTabs extends View {
     const stroke = formatKeystroke(e);
     if (!stroke) return;
     cx.stop_propagation();
-    if (stroke === "escape" || stroke === "ctrl-a") {
+    if (stroke === "escape") {
       this.exitPrefix(cx, true);
       return;
     }
+    if (stroke === "ctrl-a") {
+      const target = this.returnTerminal;
+      this.exitPrefix(cx, true);
+      run("terminal.send_key", {
+        keys: "ctrl-a",
+        ...(target ? { terminal: target } : {}),
+      });
+      return;
+    }
     const action = PREFIX_ACTIONS[stroke];
+    const target = this.returnTerminal;
     this.exitPrefix(cx, true);
     if (action) {
       const [cmd, args] = action;
-      run(cmd, args ?? {});
+      const merged =
+        cmd === "terminal.send_key" && target
+          ? { ...(args ?? {}), terminal: target }
+          : (args ?? {});
+      run(cmd, merged);
     }
   }
 
