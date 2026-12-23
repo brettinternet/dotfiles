@@ -22,7 +22,7 @@ class ContextScrollbackTests(unittest.TestCase):
         self.environment = {
             key: value
             for key, value in os.environ.items()
-            if key not in {"HERDR_ENV", "HERDR_PANE_ID", "TMUX", "TMUX_PANE"}
+            if key not in {"HERDR_ENV", "HERDR_PANE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "TMUX", "TMUX_PANE"}
         }
         self.environment.update(
             {
@@ -180,6 +180,34 @@ printf 'tmux scrollback\n'
 
         self.assertIn("no scrollback provider", completed.stderr)
         self.assertFalse(self.editor_log.exists())
+
+    def test_herdr_core_captures_scrollback_and_cleans_up_on_failure(self) -> None:
+        self.write_command(
+            "hc",
+            """#!/bin/sh
+printf 'hc:%s\n' "$*" >"$CONTEXT_SCROLLBACK_COMMAND_LOG"
+printf 'herdr-core scrollback\n'
+""",
+        )
+
+        self.run_scrollback(HC_TERMINAL_ID="t22")
+
+        self.assertIn("content=herdr-core scrollback", self.editor_log.read_text())
+        self.assertEqual("hc:read t22 --lines 1000000\n", self.command_log.read_text())
+        self.assertEqual([], self.captures())
+
+        self.write_command("hc", "#!/bin/sh\nexit 2\n")
+        failed = self.run_scrollback(expected_code=1, HC_TERMINAL_ID="t22")
+        self.assertIn("could not read herdr-core terminal t22", failed.stderr)
+        self.assertEqual([], self.captures())
+
+        missing = self.run_scrollback(
+            expected_code=1,
+            HC_TERMINAL_ID="t22",
+            PATH="/usr/bin:/bin",
+        )
+        self.assertIn("herdr-core CLI (hc) not found", missing.stderr)
+        self.assertEqual([], self.captures())
 
     def test_rejects_missing_terminal_file(self) -> None:
         completed = self.run_scrollback(str(self.root / "missing"), expected_code=1)

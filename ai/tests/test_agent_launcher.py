@@ -925,6 +925,8 @@ class FakeHerdrCoreServer:
         self.list_sequences: list[list[dict]] = []
         self.wait_response: dict = {"ended": True, "reason": "status", "status": "idle", "turn": 0, "children": []}
         self.send_response: dict = {"started": True, "status": "idle", "turn": 0}
+        self.execute_argv: bool = False
+        self._children: list[subprocess.Popen[bytes]] = []
         self.next_id = 1
         self._stop = threading.Event()
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -938,6 +940,12 @@ class FakeHerdrCoreServer:
         self._stop.set()
         self._thread.join(timeout=2)
         self._sock.close()
+        for child in self._children:
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=2)
         self.tmp.cleanup()
 
     def _serve(self) -> None:
@@ -1006,6 +1014,16 @@ class FakeHerdrCoreServer:
                 "title": "",
             }
             self.terminals[addr] = term
+            if self.execute_argv:
+                self._children.append(subprocess.Popen(
+                    params["argv"],
+                    cwd=params.get("cwd") or None,
+                    env={**os.environ, **(params.get("env") or {}), "HC_TERMINAL_ID": addr},
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                ))
             return {"jsonrpc": "2.0", "id": req_id, "result": term}
         if method == "terminal.wait":
             return {"jsonrpc": "2.0", "id": req_id, "result": {**self.wait_response, "terminal": params["terminal"]}}
@@ -1195,6 +1213,40 @@ class HerdrCoreLauncherTests(unittest.TestCase):
         self.assertTrue(any(r.get("blocked") is True for r in records))
         self.assertTrue(records[-1]["closed"])
         self.assertNotIn("t1", self.server.terminals)
+
+    def test_pane_runs_literal_argv_and_waits_for_exit_in_herdr_core(self) -> None:
+        self.server.execute_argv = True
+        self.environment["EXTRA"] = "secret ' $HOME"
+        output = self.root / "pane-out.json"
+        cmd = [
+            sys.executable,
+            "-c",
+            "import json, os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text("
+            "json.dumps({'arg': sys.argv[2], 'extra': os.environ.get('EXTRA')})); sys.exit(7)",
+            str(output),
+            "literal $HOME ; 'quoted'",
+        ]
+        # Reject HC_* env overrides before contacting herdr-core.
+        rejected = subprocess.run(
+            [str(PANE), "--cwd", str(self.project), "-e", "HC_TERMINAL_ID=t9", "--", "echo"],
+            env=self.environment, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(1, rejected.returncode)
+        self.assertEqual([], self.server.calls)
+
+        result = subprocess.run(
+            [str(PANE), "--cwd", str(self.project), "-s", "-e", "EXTRA", "--wait", "--close-on-exit", "--", *cmd],
+            env=self.environment, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(7, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(
+            {"arg": "literal $HOME ; 'quoted'", "extra": "secret ' $HOME"},
+            json.loads(output.read_text()),
+        )
+        run_params = next(params for method, params in self.server.calls if method == "terminal.run")
+        self.assertEqual({"herdr.space": "sp1", "herdr.tab": "tb1"}, run_params["labels"])
+        self.assertTrue(run_params["rm"])
+        self.assertFalse(run_params["keep"])
 
 
 if __name__ == "__main__":

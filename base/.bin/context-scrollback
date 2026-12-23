@@ -23,7 +23,12 @@ capture_file() {
   scrollback_file=$captured_file
 }
 
-if [[ "${HERDR_ENV:-}" == "1" && -n "${HERDR_PANE_ID:-}" ]]; then
+if [[ -n "${HC_TERMINAL_ID:-}" ]]; then
+  command -v hc >/dev/null 2>&1 || die "herdr-core CLI (hc) not found"
+  capture_file
+  hc read "$HC_TERMINAL_ID" --lines 1000000 >"$scrollback_file" ||
+    die "could not read herdr-core terminal $HC_TERMINAL_ID"
+elif [[ "${HERDR_ENV:-}" == "1" && -n "${HERDR_PANE_ID:-}" ]]; then
   command -v herdr >/dev/null 2>&1 || die "Herdr CLI not found"
   capture_file
   herdr pane read "$HERDR_PANE_ID" --source recent-unwrapped --format text --lines 1000000 >"$scrollback_file" ||

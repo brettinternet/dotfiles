@@ -41,7 +41,16 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from herdr_launch import HerdrError, herdr_client, placed_pane
+from herdr_launch import (
+    HerdrError,
+    apply_herdr_app_layout,
+    detect_runtime,
+    herdr_app,
+    herdr_client,
+    herdr_core_client,
+    placed_pane,
+    resolve_core_placement,
+)
 
 
 def arguments() -> tuple[argparse.Namespace, list[str]]:
@@ -80,14 +89,21 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
         parser.error("session, workspace, and titles must not be blank")
     if args.pane_title == "--clear":
         parser.error("--pane-title cannot be --clear")
-    if args.herdr_session is None and os.environ.get("HERDR_ENV") != "1":
+    args.runtime = detect_runtime(args.herdr_session)
+    if args.runtime is None:
         parser.error("requires running inside Herdr or --herdr-session")
     if args.workspace is None and args.tab is None:
         args.split = args.split or "right"
-    if args.split and not os.environ.get("HERDR_PANE_ID"):
-        parser.error("--split requires the calling HERDR_PANE_ID")
-    if not args.split and args.workspace is None and not os.environ.get("HERDR_WORKSPACE_ID"):
-        parser.error("--tab requires the calling HERDR_WORKSPACE_ID or --workspace")
+    if args.runtime == "herdr":
+        if args.split and not os.environ.get("HERDR_PANE_ID"):
+            parser.error("--split requires the calling HERDR_PANE_ID")
+        if not args.split and args.workspace is None and not os.environ.get("HERDR_WORKSPACE_ID"):
+            parser.error("--tab requires the calling HERDR_WORKSPACE_ID or --workspace")
+    else:
+        if args.split and not os.environ.get("HC_TERMINAL_ID"):
+            parser.error("--split requires the calling HC_TERMINAL_ID")
+        if not args.split and args.workspace is None and not os.environ.get("HC_TERMINAL_ID"):
+            parser.error("--tab requires the calling HC_TERMINAL_ID or --workspace")
     args.cwd = args.cwd.expanduser().resolve()
     if not args.cwd.is_dir():
         parser.error("--cwd must be an existing directory")
@@ -100,7 +116,7 @@ def child_variables(specifications: list[str]) -> dict[str, str]:
     variables = {}
     for specification in specifications:
         key, separator, value = specification.partition("=")
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) or key.startswith("HERDR_"):
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) or key.startswith(("HERDR_", "HC_")):
             raise ValueError("--env requires a valid non-Herdr variable name")
         if not separator:
             if key not in os.environ:
@@ -193,6 +209,79 @@ def run_in_pane(h, pane: str, text: str) -> dict:
         time.sleep(0.2)
 
 
+def core_bootstrap_argv(command: list[str], close_on_exit: bool, completion: str | None = None) -> list[str]:
+    source = f'''import os, signal, socket, subprocess, sys, threading
+reporter = None
+completion = {completion!r}
+if completion is not None:
+    reporter = socket.socket(socket.AF_UNIX)
+    try:
+        reporter.connect(completion)
+    except OSError:
+        reporter.close()
+        reporter = None
+def stop_on_request(child):
+    try:
+        if reporter.recv(16) != b"stop\\n":
+            return
+    except OSError:
+        return
+    print("\\npane: stop requested; terminating command", file=sys.stderr)
+    try:
+        if os.getpgrp() != os.getpgid(os.getppid()):
+            os.killpg(os.getpgrp(), signal.SIGTERM)
+        else:
+            child.terminate()
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        child.kill()
+    except OSError:
+        pass
+try:
+    signal.signal(signal.SIGTERM, lambda *_: None)
+    child = subprocess.Popen({command!r})
+except OSError as error:
+    print("pane: " + str(error), file=sys.stderr)
+    status = 127
+else:
+    if reporter is not None:
+        threading.Thread(target=stop_on_request, args=(child,), daemon=True).start()
+    try:
+        status = child.wait()
+    except KeyboardInterrupt:
+        child.kill()
+        child.wait()
+        status = 130
+status = status if status >= 0 else 128 - status
+if reporter is not None:
+    try:
+        reporter.sendall((str(status) + "\\n").encode())
+    except OSError:
+        pass
+    finally:
+        reporter.close()
+if not {close_on_exit!r}:
+    print("\\npane: command exited with status " + str(status))
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    try:
+        os.execvp(shell, [shell])
+    except OSError:
+        pass
+sys.exit(status)
+'''
+    return [sys.executable, "-c", source]
+
+
+def core_terminal_closed(core, address: str) -> bool:
+    try:
+        term = core("terminal.get", {"terminal": address})
+    except HerdrError as error:
+        if error.code == "not_found":
+            return True
+        raise
+    return term.get("state") != "live"
+
+
 def pane_closed(h, pane: str) -> bool:
     try:
         h("pane", "get", pane)
@@ -248,7 +337,7 @@ def stop_command(pane: str, listener: socket.socket, connection: socket.socket |
     return 143
 
 
-def wait_for_exit(h, pane: str, listener: socket.socket) -> int:
+def wait_for_exit(is_closed, pane: str, listener: socket.socket) -> int:
     connection = None
     data = b""
     try:
@@ -260,7 +349,7 @@ def wait_for_exit(h, pane: str, listener: socket.socket) -> int:
             except socket.timeout:
                 if time.monotonic() >= deadline:
                     raise RuntimeError("Command bootstrap did not connect within 30 seconds; inspect pane before retrying")
-                if pane_closed(h, pane):
+                if is_closed():
                     # Completion/auto-close may race the query; accept a queued report first.
                     try:
                         connection, _ = listener.accept()
@@ -271,7 +360,7 @@ def wait_for_exit(h, pane: str, listener: socket.socket) -> int:
             try:
                 chunk = connection.recv(16)
             except socket.timeout:
-                if pane_closed(h, pane):
+                if is_closed():
                     # Prefer a command status that raced with pane closure.
                     try:
                         chunk = connection.recv(16)
@@ -280,7 +369,7 @@ def wait_for_exit(h, pane: str, listener: socket.socket) -> int:
                 else:
                     continue
             if not chunk:
-                if pane_closed(h, pane):
+                if is_closed():
                     return report_closed(pane)
                 raise RuntimeError("Command bootstrap exited without reporting completion")
             data += chunk
@@ -299,32 +388,70 @@ def wait_for_exit(h, pane: str, listener: socket.socket) -> int:
     return status
 
 
+def run_herdr_core(args: argparse.Namespace, command: list[str], variables: dict[str, str],
+                   listener: socket.socket | None, completion: str | None) -> int:
+    core = herdr_core_client(args)
+    live_terminals = [t for t in (core("terminal.list", {"all": False}).get("terminals") or [])
+                      if isinstance(t, dict) and t.get("state") == "live"]
+    app_ls = herdr_app("ls")
+    labels, created_space, created_tab = resolve_core_placement(core, args, live_terminals, app_ls)
+    caller_id = os.environ.get("HC_TERMINAL_ID") if args.herdr_session is None else None
+    run_params: dict[str, object] = {
+        "argv": core_bootstrap_argv(command, args.close_on_exit, completion),
+        "cwd": str(args.cwd),
+        "env": variables,
+        "labels": labels,
+        "keep": not args.close_on_exit,
+        "rm": args.close_on_exit,
+        "outlive_parent": True,
+        "no_notify": True,
+    }
+    if caller_id:
+        run_params["caller"] = caller_id
+        run_params["parent"] = caller_id
+    created = core("terminal.run", run_params)
+    address = created["address"]
+    try:
+        if app_ls is not None:
+            apply_herdr_app_layout(address, args, created_space=created_space, created_tab=created_tab)
+        print(json.dumps({"result": {"pane_id": address, "terminal_id": address, "submitted": True}}), flush=True)
+        if listener:
+            return wait_for_exit(lambda: core_terminal_closed(core, address), address, listener)
+        return 0
+    except BaseException:
+        print(f"pane: retained herdr-core terminal {address}; inspect it before retrying "
+              f"(session {args.herdr_session or 'inherited'})", file=sys.stderr)
+        raise
+
+
 def main() -> int:
     args, command = arguments()
     try:
         variables = child_variables(args.env)
         if args.dry_run:
-            print(json.dumps({"dry_run": True, "argv": command, "cwd": str(args.cwd),
+            print(json.dumps({"dry_run": True, "runtime": args.runtime, "argv": command, "cwd": str(args.cwd),
                               "env": {key: "<redacted>" for key in variables},
                               "session": args.herdr_session or "inherited", "workspace_label": args.workspace,
                               "tab_title": args.tab, "split": args.split, "reuse_tab": args.reuse_tab,
                               "pane_title": args.pane_title, "focus": args.focus,
                               "wait": args.wait, "close_on_exit": args.close_on_exit}, indent=2))
             return 0
-        h = herdr_client(args)
         if args.wait:
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-        with tempfile.TemporaryDirectory(prefix="pane-wait-") if args.wait else nullcontext() as directory:
+        with tempfile.TemporaryDirectory(prefix="pane-wait-", dir="/tmp") if args.wait else nullcontext() as directory:
             completion = str(Path(directory) / "status.sock") if directory else None
             with socket.socket(socket.AF_UNIX) if args.wait else nullcontext() as listener:
                 if listener:
                     listener.bind(completion)
                     listener.listen(1)
+                if args.runtime == "herdr-core":
+                    return run_herdr_core(args, command, variables, listener, completion)
+                h = herdr_client(args)
                 with placed_pane(h, args, variables, tool="pane") as pane:
                     print(json.dumps(run_in_pane(h, pane, command_line(command, args.close_on_exit, completion))),
                           flush=True)
                     if listener:
-                        return wait_for_exit(h, pane, listener)
+                        return wait_for_exit(lambda: pane_closed(h, pane), pane, listener)
         return 0
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         print(f"pane: {error}", file=sys.stderr)

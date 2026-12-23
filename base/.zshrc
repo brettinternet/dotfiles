@@ -328,7 +328,7 @@ function load_prompt {
 
   # Herdr panes can retain SSH variables from when a persistent session was created.
   # They do not describe the client currently attached to that session.
-  if [[ -z "$HERDR_ENV" && ( -n "$SSH_CLIENT" || -n "$SSH_TTY" ) ]]; then
+  if [[ -z "${HERDR_ENV:-}" && -z "${HC_TERMINAL_ID:-}" && ( -n "$SSH_CLIENT" || -n "$SSH_TTY" ) ]]; then
     GEOMETRY_PROMPT=(geometry_echo prompt_hostname prompt_virtualenv geometry_jobs geometry_status geometry_path)
   else
     GEOMETRY_PROMPT=(geometry_echo prompt_virtualenv geometry_jobs geometry_status geometry_path)

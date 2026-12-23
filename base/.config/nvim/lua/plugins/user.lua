@@ -53,7 +53,16 @@ return {
     "mrjones2014/smart-splits.nvim",
     opts = function(_, opts)
       local herdr_pane = vim.env.HERDR_PANE_ID
-      if herdr_pane then
+      if vim.env.HC_TERMINAL_ID then
+        opts.at_edge = function(ctx)
+          vim.system {
+            "herdr-app",
+            "do",
+            "pane.go",
+            vim.json.encode { direction = ctx.direction },
+          }
+        end
+      elseif herdr_pane then
         opts.at_edge = function(ctx)
           vim.system {
             vim.env.HERDR_BIN_PATH or "herdr",

@@ -894,9 +894,9 @@ describe("dcg user approval", () => {
     expect(lifecycle).toEqual([
       {
         event: "herdr:blocked",
-        value: { active: true, label: "Destructive Git approval required" },
+        value: { active: true, label: "Destructive Git approval required", scope: "root" },
       },
-      { event: "herdr:blocked", value: { active: false } },
+      { event: "herdr:blocked", value: { active: false, scope: "root" } },
     ]);
   });
 

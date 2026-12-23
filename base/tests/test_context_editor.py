@@ -36,6 +36,9 @@ class ContextEditorTests(unittest.TestCase):
                 "HERDR_PANE_ID",
                 "HERDR_TAB_ID",
                 "HERDR_WORKSPACE_ID",
+                "HC_TERMINAL_ID",
+                "HC_TERMINAL_SOCKET",
+                "HC_SOCKET",
                 "SSH_CLIENT",
                 "SSH_CONNECTION",
                 "SSH_TTY",
@@ -783,6 +786,74 @@ printf 'terminal-1\n'
         )
 
         self.assertIn("editor closed before exiting cleanly", completed.stderr)
+
+    def test_herdr_core_pane_tab_and_closed_detection(self) -> None:
+        self.write_command(
+            "herdr-app",
+            """#!/usr/bin/env bash
+printf 'herdr-app:%s\n' "$*" >>"$CONTEXT_EDITOR_TEST_LOG"
+case "$1" in
+  ls)
+    printf '{"spaces":[{"id":"sp1","tabs":[{"id":"tb1","terminals":[{"terminal":"t1","pane":"p1"}]}]}]}\n'
+    ;;
+  do)
+    case "$2" in
+      pane.split)
+        if [[ -z "${HC_TEST_SKIP_RUN:-}" ]]; then
+          mapfile -t argv < <(jq -r '.argv[]' <<<"$3")
+          "${argv[@]}" >/dev/null 2>&1 &
+        fi
+        printf '{"pane":"p2","terminal":"t2"}\n'
+        ;;
+      tab.new)
+        if [[ -z "${HC_TEST_SKIP_RUN:-}" ]]; then
+          mapfile -t argv < <(jq -r '.argv[]' <<<"$3")
+          "${argv[@]}" >/dev/null 2>&1 &
+        fi
+        printf '{"tab":"tb2","pane":"p3","terminal":"t3"}\n'
+        ;;
+      *)
+        printf '{"ok":true}\n'
+        ;;
+    esac
+    ;;
+esac
+""",
+        )
+        self.write_command(
+            "hc",
+            """#!/usr/bin/env bash
+if [[ -n "${HC_TEST_CLOSED:-}" ]]; then
+  exit 3
+fi
+printf '{"address":"t2","state":"live"}\n'
+""",
+        )
+
+        # Auto resolves to herdr-pane, splits p1, focuses p2, waits, and closes p2.
+        self.run_editor("auto", HC_TERMINAL_ID="t1")
+        calls = self.calls()
+        self.assertTrue(any(c.startswith("herdr-app:do pane.split ") for c in calls), calls)
+        self.assertIn('herdr-app:do pane.close {"pane":"p2"}', calls)
+        self.assertTrue(any(c.startswith("nvim:") for c in calls), calls)
+
+        # Explicit herdr-tab creates a tab in sp1 and closes only the created tab.
+        self.log.unlink()
+        self.run_editor("herdr-tab", HC_TERMINAL_ID="t1")
+        calls = self.calls()
+        self.assertTrue(any(c.startswith("herdr-app:do tab.new ") for c in calls), calls)
+        self.assertIn('herdr-app:do tab.close {"id":"tb2","confirmed":true}', calls)
+
+        # Wait exits nonzero if the herdr-core terminal closes without completion.
+        self.log.unlink()
+        closed = self.run_editor(
+            "herdr-pane",
+            expected_code=1,
+            HC_TERMINAL_ID="t1",
+            HC_TEST_SKIP_RUN="1",
+            HC_TEST_CLOSED="1",
+        )
+        self.assertIn("editor closed before exiting cleanly", closed.stderr)
 
     def test_ghostty_wait_exits_when_window_closes_without_completion(self) -> None:
         ghostty = self.root / "Ghostty.app"

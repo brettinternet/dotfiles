@@ -1156,6 +1156,7 @@ export async function applyUserApproval(
   events?.emit("herdr:blocked", {
     active: true,
     label: isGit ? "Destructive Git approval required" : "Shell command approval required",
+    scope: "root",
   });
   try {
     const detail = decision.explanation && !decision.reason.includes(decision.explanation)
@@ -1167,7 +1168,7 @@ export async function applyUserApproval(
     );
     return approved ? ALLOW : { deny: true, reason: "Blocked by user." };
   } finally {
-    events?.emit("herdr:blocked", { active: false });
+    events?.emit("herdr:blocked", { active: false, scope: "root" });
   }
 }
 
@@ -1344,7 +1345,7 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE) {
       if (!existsSync(decision.accessPath)) return decision;
       const target = canonicalPath(decision.accessPath);
       const root = statSync(target).isDirectory() ? target : dirname(target);
-      pi.events.emit("herdr:blocked", { active: true, label: "Directory access approval required" });
+      pi.events.emit("herdr:blocked", { active: true, label: "Directory access approval required", scope: "root" });
       let choice: string | undefined;
       try {
         choice = await ctx.ui.select(
@@ -1352,7 +1353,7 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE) {
           ["Deny", "Allow once", "Allow for this session"],
         );
       } finally {
-        pi.events.emit("herdr:blocked", { active: false });
+        pi.events.emit("herdr:blocked", { active: false, scope: "root" });
       }
       if (choice === "Allow for this session") saveSessionAccess(pi, ctx, root, true);
       else if (choice === "Allow once") once.push(root);
