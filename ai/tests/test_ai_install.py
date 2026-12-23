@@ -870,6 +870,7 @@ esac
         self.assertEqual(
             [
                 str(ROOT / "ai/pi/extensions/dcg-guard.ts"),
+                str(ROOT / "ai/pi/extensions/question-broker.ts"),
                 str(ROOT / "ai/pi/extensions/openrouter-web-search.ts"),
             ],
             settings["extensions"],

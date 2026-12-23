@@ -12,6 +12,18 @@
     "command": "bash ~/.claude/statusline-command.sh"
   },
   "hooks": {
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/permission-broker.py",
+            "timeout": 260
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [

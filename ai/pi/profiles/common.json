@@ -16,7 +16,7 @@
   },
   "tuiMode": "regular",
   "defaultTools": ["+codemode"],
-  "extensions": ["$DOTFILES/ai/pi/extensions/dcg-guard.ts"],
+  "extensions": ["$DOTFILES/ai/pi/extensions/dcg-guard.ts", "$DOTFILES/ai/pi/extensions/question-broker.ts"],
   "packages": [
     { "source": "npm:pi-subagents@latest", "skills": [] },
     "npm:pi-web-access",
