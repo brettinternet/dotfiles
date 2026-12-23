@@ -1,8 +1,28 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { closeOverlay, props, run, theme } from "herdr";
+import { closeOverlay, focused, props, run, terminals, theme } from "herdr";
 
 export default class PopupTitlebar extends View {
+  init(p, cx) {
+    const terminal = p?.terminal ?? props()?.terminal;
+    if (!terminal) return;
+    const focusTerminal = () => {
+      if (focused()?.terminal !== terminal) {
+        run("pane.focus", { terminal });
+      }
+    };
+    focusTerminal();
+    cx.timer.after(50, focusTerminal);
+    cx.timer.after(200, focusTerminal);
+  }
+
+  close() {
+    const terminal = props()?.terminal;
+    if (terminal && terminals().some((t) => t.address === terminal)) {
+      run("terminal.kill", { terminal });
+    }
+  }
+
   render() {
     const t = theme();
     const p = props() ?? {};

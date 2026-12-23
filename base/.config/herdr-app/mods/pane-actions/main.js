@@ -179,6 +179,10 @@ export default class PaneActions extends View {
       }
       case "close-pane": {
         const f = focused();
+        if (f?.terminal && !f?.pane) {
+          run("terminal.kill", { terminal: f.terminal });
+          break;
+        }
         const active = spaces().find((s) => s.active);
         const visibleTabs = (active?.tabs ?? []).filter((t) => !t.settled);
         const tabId = f?.tab ?? visibleTabs.find((t) => t.active)?.id;
@@ -514,7 +518,6 @@ export default class PaneActions extends View {
         ],
       },
     });
-    run("pane.focus", { terminal: address });
   }
 
   render() {
