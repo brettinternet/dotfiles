@@ -20,7 +20,7 @@
       "size": { "px": 210 },
       "min": 140,
       "max": 360,
-      "resizable": false,
+      "resizable": true,
       "children": [
         {
           "id": "sidebar-body",
@@ -42,25 +42,59 @@
           "content": { "mod": "minimal-tabs" }
         },
         {
-          "id": "main",
-          "type": "block",
-          "background": "border",
-          "content": {
-            "tab": "active",
-            "pane": {
-              "gap": 1,
-              "background": "background",
-              "border": { "width": 1, "color": "background" },
-              "focus": { "width": 1, "color": "accent" },
-              "focus_lone": false,
-              "lone": false,
-              "veil": 0.12,
-              "header": {
-                "content": { "mod": "minimal-pane" },
-                "height": 22
-              }
+          "id": "work-body",
+          "type": "row",
+          "resizable": false,
+          "background": "background",
+          "children": [
+            {
+              "id": "main-frame",
+              "type": "row",
+              "resizable": false,
+              "corners": {
+                "radii": [0, 0, 12, 0],
+                "outside": "background"
+              },
+              "children": [
+                {
+                  "id": "main",
+                  "type": "block",
+                  "background": "border",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "gap": 1,
+                      "background": "background",
+                      "border": { "width": 1, "color": "background" },
+                      "focus": { "width": 1, "color": "accent" },
+                      "focus_lone": false,
+                      "lone": false,
+                      "veil": 0.12,
+                      "header": {
+                        "content": { "mod": "minimal-pane" },
+                        "height": 22
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "id": "right-margin",
+              "type": "row",
+              "size": { "px": 3 },
+              "resizable": false,
+              "children": []
             }
-          }
+          ]
+        },
+        {
+          "id": "bottom-margin",
+          "type": "row",
+          "size": { "px": 3 },
+          "resizable": false,
+          "background": "background",
+          "children": []
         },
         {
           "id": "bg-mods",
