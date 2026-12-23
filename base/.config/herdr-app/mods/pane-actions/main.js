@@ -1,17 +1,46 @@
 import { View, div } from "gpui-kit";
 import {
+  appHome,
   checking,
+  exec,
   focused,
   hc,
+  home,
   nextCommand,
   notify,
   openOverlay,
   panes,
+  readTextFile,
   run,
   setShared,
-  settings,
   spaces,
 } from "herdr";
+
+function localId(id, machine) {
+  if (!id || !machine) return id;
+  const prefix = `${machine}/`;
+  return id.startsWith(prefix) ? id.slice(prefix.length) : id;
+}
+
+function qualifyId(id, machine) {
+  if (!id || !machine) return id;
+  const prefix = `${machine}/`;
+  return id.startsWith(prefix) ? id : `${prefix}${id}`;
+}
+
+function edgeLeaf(node, direction) {
+  if (!node) return null;
+  if (node.type === "block") return node.id ?? null;
+  const children = node.children ?? [];
+  if (children.length === 0) return null;
+  if (node.type === "row" && direction === "right") {
+    return edgeLeaf(children[children.length - 1], direction);
+  }
+  if (node.type === "column" && direction === "down") {
+    return edgeLeaf(children[children.length - 1], direction);
+  }
+  return edgeLeaf(children[0], direction);
+}
 
 const POPUPS = {
   "popup-shell": {
@@ -332,114 +361,191 @@ export default class PaneActions extends View {
     run("mod.open", { name: "pane-mover" });
   }
 
+  async readTabTree(tabId, machine) {
+    try {
+      const params = machine
+        ? { name: "herdr-app", on: machine }
+        : { name: "herdr-app" };
+      const req = JSON.stringify({ id: "eq", method: "doc.get", params });
+      const res = await exec("sh", [
+        "-c",
+        'PATH="$2/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; export PATH; printf "%s\\n" "$1" | hc connect',
+        "_",
+        req,
+        home(),
+      ]);
+      if (res.code !== 0) return null;
+      const line = res.stdout.trim().split("\n")[0];
+      if (!line) return null;
+      const doc = JSON.parse(line)?.result?.value;
+      const targetId = localId(tabId, machine);
+      for (const space of doc?.spaces ?? []) {
+        for (const tab of space.tabs ?? []) {
+          if (tab.id === targetId) return tab.root ?? null;
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  async readWindowSize() {
+    try {
+      const raw = await readTextFile(`${appHome()}/window.json`);
+      if (!raw) return null;
+      const bounds = JSON.parse(raw)?.bounds;
+      if (
+        Array.isArray(bounds) &&
+        bounds.length >= 4 &&
+        bounds[2] > 0 &&
+        bounds[3] > 0
+      ) {
+        return { width: bounds[2], height: bounds[3] };
+      }
+    } catch {}
+    return null;
+  }
+
   async equalizePanes(cx) {
     const f = focused();
     const active = spaces().find((s) => s.active);
     const tabId =
       f?.tab ?? (active?.tabs ?? []).find((t) => !t.settled && t.active)?.id;
     if (!tabId) return;
+    if (panes().filter((p) => p.tab === tabId).length < 2) return;
 
-    const cfg = settings();
-    const zoom = cfg.zoom || 1;
-    const fontSize = (cfg.font_size || 14) * zoom;
-    const cellW = fontSize * 0.6 * (cfg.terminal_cell_width || 1);
-    const cellH = fontSize * 1.2 * (cfg.terminal_line_height || 1);
+    const space =
+      spaces().find((s) => s.tabs.some((t) => t.id === tabId)) ?? active;
+    const machine = space?.machine ?? null;
 
-    const measure = async () => {
-      const tabPanes = panes().filter((p) => p.tab === tabId && p.terminal);
-      if (tabPanes.length < 2) return [];
-      const results = await Promise.all(
-        tabPanes.map(async (p) => {
-          try {
-            const res = await hc(["get", p.terminal, "--json"]);
-            if (res.code !== 0) return null;
-            const info = JSON.parse(res.stdout);
-            if (!info.cols || !info.rows) return null;
-            return { pane: p.pane, cols: info.cols, rows: info.rows };
-          } catch {
-            return null;
+    const win = await this.readWindowSize();
+    const initW = win ? Math.max(400, win.width - 240) : 1400;
+    const initH = win ? Math.max(300, win.height - 60) : 850;
+
+    const calibrated = new Map();
+    const prevState = new Map();
+
+    for (let pass = 0; pass < 5; pass++) {
+      const root = await this.readTabTree(tabId, machine);
+      if (!root) return;
+
+      const moves = [];
+
+      const visit = (node, estW, estH) => {
+        if (!node) return;
+        const isRow = node.type === "row";
+        const isCol = node.type === "column";
+        if (!isRow && !isCol) return;
+
+        const children = node.children ?? [];
+        const n = children.length;
+        if (n < 2) {
+          if (n === 1) visit(children[0], estW, estH);
+          return;
+        }
+
+        const weights = children.map((c) => {
+          const w = c.size?.weight;
+          return typeof w === "number" && w > 0 ? w : 1;
+        });
+        const total = weights.reduce((a, b) => a + b, 0);
+        if (total <= 0) return;
+
+        const shares = weights.map((w) => w / total);
+        const cum = [];
+        let acc = 0;
+        for (let i = 0; i < n - 1; i++) {
+          acc += shares[i];
+          cum.push(acc);
+        }
+
+        const nid = node.id;
+        const prev = prevState.get(nid);
+        if (prev && prev.cum.length === cum.length) {
+          const estimates = [];
+          for (const [i, signedPx] of prev.sent.entries()) {
+            const delta = cum[i] - prev.cum[i];
+            if (
+              Math.abs(signedPx) >= 10 &&
+              Math.abs(delta) >= 0.01 &&
+              delta * signedPx > 0
+            ) {
+              const est = Math.abs(signedPx) / Math.abs(delta);
+              if (est >= 100 && est <= 20000) estimates.push(est);
+            }
           }
-        }),
-      );
-      return results.filter(Boolean);
-    };
-
-    for (let pass = 0; pass < 2; pass++) {
-      const items = await measure();
-      if (items.length < 2) return;
-      let moved = false;
-
-      // Horizontal groups (panes sharing the same height)
-      const byRows = new Map();
-      for (const item of items) {
-        if (!byRows.has(item.rows)) byRows.set(item.rows, []);
-        byRows.get(item.rows).push(item);
-      }
-      let resizedHorizontal = false;
-      for (const group of byRows.values()) {
-        if (group.length < 2) continue;
-        const avg = group.reduce((sum, p) => sum + p.cols, 0) / group.length;
-        let cum = 0;
-        for (let i = 0; i < group.length - 1; i++) {
-          cum += group[i].cols;
-          const diff = (i + 1) * avg - cum;
-          if (Math.abs(diff) >= 2) {
-            run("pane.resize", {
-              pane: group[i].pane,
-              direction: diff > 0 ? "right" : "left",
-              px: Math.max(1, Math.round(Math.abs(diff) * cellW)),
-            });
-            moved = true;
-            resizedHorizontal = true;
+          if (estimates.length > 0) {
+            calibrated.set(nid, Math.min(...estimates));
           }
         }
-      }
 
-      // Vertical groups (panes sharing the same width)
-      const byCols = new Map();
-      for (const item of items) {
-        if (!byCols.has(item.cols)) byCols.set(item.cols, []);
-        byCols.get(item.cols).push(item);
-      }
-      for (const group of byCols.values()) {
-        if (group.length < 2) continue;
-        const avg = group.reduce((sum, p) => sum + p.rows, 0) / group.length;
-        let cum = 0;
-        for (let i = 0; i < group.length - 1; i++) {
-          cum += group[i].rows;
-          const diff = (i + 1) * avg - cum;
-          if (Math.abs(diff) >= 1) {
-            run("pane.resize", {
-              pane: group[i].pane,
-              direction: diff > 0 ? "down" : "up",
-              px: Math.max(1, Math.round(Math.abs(diff) * cellH)),
-            });
-            moved = true;
+        const containerPx = calibrated.get(nid) ?? (isRow ? estW : estH);
+        const diffs = cum.map((c, i) => (i + 1) / n - c);
+        const maxErr = Math.max(...diffs.map(Math.abs));
+
+        if (maxErr >= 0.002) {
+          const negDir = isRow ? "left" : "up";
+          const posDir = isRow ? "right" : "down";
+          const scale = calibrated.has(nid) ? 1 : 0.7;
+          const sent = new Map();
+
+          // Shrink left/top panes left-to-right so released space flows forward.
+          for (let i = 0; i < n - 1; i++) {
+            if (diffs[i] < -0.001) {
+              const px = Math.max(
+                1,
+                Math.round(Math.abs(diffs[i]) * containerPx * scale),
+              );
+              const pane = edgeLeaf(children[i + 1], negDir);
+              if (pane) {
+                moves.push({
+                  pane: qualifyId(pane, machine),
+                  direction: negDir,
+                  px,
+                });
+                sent.set(i, -px);
+              }
+            }
           }
-        }
-      }
 
-      // Mixed layout fallback (e.g. 1 full-height pane beside 2 stacked panes)
-      if (!resizedHorizontal && byRows.size > 1) {
-        const maxRows = Math.max(...items.map((p) => p.rows));
-        const full = items.filter((p) => p.rows === maxRows);
-        const others = items.filter((p) => p.rows < maxRows);
-        if (full.length === 1 && others.length >= 2) {
-          const otherCols = Math.max(...others.map((p) => p.cols));
-          const diff = (full[0].cols + otherCols) / 2 - full[0].cols;
-          if (Math.abs(diff) >= 2) {
-            run("pane.resize", {
-              pane: full[0].pane,
-              direction: diff > 0 ? "right" : "left",
-              px: Math.max(1, Math.round(Math.abs(diff) * cellW)),
-            });
-            moved = true;
+          // Shrink right/bottom panes right-to-left so released space flows backward.
+          for (let i = n - 2; i >= 0; i--) {
+            if (diffs[i] > 0.001) {
+              const px = Math.max(
+                1,
+                Math.round(Math.abs(diffs[i]) * containerPx * scale),
+              );
+              const pane = edgeLeaf(children[i], posDir);
+              if (pane) {
+                moves.push({
+                  pane: qualifyId(pane, machine),
+                  direction: posDir,
+                  px,
+                });
+                sent.set(i, px);
+              }
+            }
           }
-        }
-      }
 
-      if (!moved) break;
-      await cx.sleep(60);
+          prevState.set(nid, { cum, sent });
+        } else {
+          prevState.delete(nid);
+        }
+
+        for (let i = 0; i < n; i++) {
+          const cw = isRow ? containerPx * shares[i] : estW;
+          const ch = isRow ? estH : containerPx * shares[i];
+          visit(children[i], cw, ch);
+        }
+      };
+
+      visit(root, initW, initH);
+      if (moves.length === 0) break;
+
+      for (const move of moves) {
+        run("pane.resize", move);
+        await cx.sleep(25);
+      }
+      await cx.sleep(40);
     }
   }
 
