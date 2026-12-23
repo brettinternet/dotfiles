@@ -16,11 +16,11 @@ local app = {
   end,
   findMenuItem = function(_, path)
     assert(pid ~= -1 or bundleID ~= "org.chromium.Chromium", "invalid Chromium must bypass menu lookup")
-    assert(path[1] == "Window" and path[2] == "Move & Resize")
+    assert(path[1] == "Window")
     return present and { enabled = enabled } or nil
   end,
   selectMenuItem = function(_, path)
-    selections[#selections + 1] = path[3]
+    selections[#selections + 1] = table.concat(path, ">")
     return true
   end,
 }
@@ -29,6 +29,8 @@ _G.hs = {
   plist = { read = function() end },
   keycodes = {
     map = {
+      f = 3,
+      c = 8,
       left = 123,
       right = 124,
       up = 126,
@@ -80,23 +82,30 @@ local function send(key, flags, eventType, repeated)
   })
 end
 
-for _, key in ipairs({ "left", "right", "up", "down" }) do
-  assert(send(key), "arrow chord must be consumed")
+for _, key in ipairs({ "f", "c", "r", "left", "right", "up", "down" }) do
+  assert(send(key), "window shortcut chord must be consumed")
 end
-assert(table.concat(selections, ",") == "Left,Right,Top,Bottom")
+assert(
+  table.concat(selections, ",")
+    == "Window>Fill,Window>Center,Window>Move & Resize>Return to Previous Size,Window>Move & Resize>Left,Window>Move & Resize>Right,Window>Move & Resize>Top,Window>Move & Resize>Bottom"
+)
+assert(send("f", nil, 11), "key release must be consumed")
+assert(send("f", nil, 10, 1), "autorepeat must be consumed")
 assert(send("up", nil, 11), "key release must be consumed")
 assert(send("up", nil, 10, 1), "autorepeat must be consumed")
-assert(#selections == 4, "release and repeat must not reapply tiling")
+assert(#selections == 7, "release and repeat must not reapply window shortcuts")
 
-for _, flags in ipairs({
-  {},
-  { ctrl = true },
-  { fn = true },
-  { fn = true, ctrl = true, shift = true },
-  { fn = true, ctrl = true, alt = true },
-  { fn = true, ctrl = true, cmd = true },
-}) do
-  assert(not send("up", flags), "unrelated modifier combinations must pass through")
+for _, key in ipairs({ "f", "c", "r", "up" }) do
+  for _, flags in ipairs({
+    {},
+    { ctrl = true },
+    { fn = true },
+    { fn = true, ctrl = true, shift = true },
+    { fn = true, ctrl = true, alt = true },
+    { fn = true, ctrl = true, cmd = true },
+  }) do
+    assert(not send(key, flags), "unrelated modifier combinations must pass through")
+  end
 end
 for _, key in ipairs({ "home", "end", "pageup", "pagedown" }) do
   assert(send(key), "translated Fn-arrow must be consumed")
@@ -105,26 +114,31 @@ for _, key in ipairs({ "home", "end", "pageup", "pagedown" }) do
   assert(not send(key, { ctrl = true }), "ordinary Ctrl-navigation must pass through")
   assert(not send(key, { fn = true }), "ordinary Fn-navigation must pass through")
 end
-assert(table.concat(selections, ",") == "Left,Right,Top,Bottom,Left,Right,Top,Bottom")
+assert(
+  table.concat(selections, ",")
+    == "Window>Fill,Window>Center,Window>Move & Resize>Return to Previous Size,Window>Move & Resize>Left,Window>Move & Resize>Right,Window>Move & Resize>Top,Window>Move & Resize>Bottom,Window>Move & Resize>Left,Window>Move & Resize>Right,Window>Move & Resize>Top,Window>Move & Resize>Bottom"
+)
 assert(not send("x"), "unrelated keys must pass through")
-assert(not send("r"), "available native restore must pass through")
 enabled = false
+assert(send("f"), "disabled fill must be consumed")
+assert(send("c"), "disabled center must be consumed")
 assert(send("r"), "unavailable restore must be consumed")
 assert(send("up"), "disabled tiling must be consumed")
 present = false
+assert(send("f"), "missing fill must be consumed")
 assert(send("down"), "missing tiling must be consumed")
 pid = -1
-for _, key in ipairs({ "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "r" }) do
+for _, key in ipairs({ "f", "c", "r", "left", "right", "up", "down", "home", "end", "pageup", "pagedown" }) do
   assert(not send(key), "invalid Chromium application must pass through")
   assert(not send(key, nil, 11), "invalid Chromium key release must pass through")
   assert(not send(key, nil, 10, 1), "invalid Chromium autorepeat must pass through")
 end
-bundleID = "com.example.Other"
-assert(send("up"), "Chromium exception must not change other applications")
+bundleID = "dev.herdr.app"
+assert(send("f"), "Chromium exception must not change other applications")
 bundleID = "org.chromium.Chromium"
 pid = 1234
 assert(send("up"), "valid Chromium must still suppress unavailable tiling")
 frontmost = nil
 assert(send("left"), "missing application must be handled")
-assert(#selections == 8, "unavailable commands must not be selected")
+assert(#selections == 11, "unavailable commands must not be selected")
 print("window_shortcuts tests passed")
