@@ -8,6 +8,8 @@
   "app.model.select": "alt+p",
   "app.session.new": "ctrl+shift+l",
   "app.session.rename": "alt+r",
+  "app.session.toggleNamedFilter": [],
+  "app.session.togglePath": [],
   "app.model.cycleForward": [],
   "app.tree.filter.labeledOnly": "ctrl+shift+l"
 }
