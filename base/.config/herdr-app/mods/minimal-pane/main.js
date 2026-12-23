@@ -1,6 +1,12 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme } from "herdr";
+import { panes, props, run, shared, theme } from "herdr";
+
+function withAlpha(color, alphaHex) {
+  return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)
+    ? `${color}${alphaHex}`
+    : color;
+}
 
 function cleanTitle(raw) {
   return (raw ?? "")
@@ -29,6 +35,8 @@ export default class MinimalPane extends View {
       p.program?.name ||
       "terminal";
     const status = p.status;
+    const prefixTarget =
+      Boolean(shared("prefix.active")) && shared("prefix.pane") === paneId;
 
     return h_flex()
       .id(`min-pane-${paneId}`)
@@ -36,9 +44,9 @@ export default class MinimalPane extends View {
       .px(10)
       .gap(6)
       .items_center()
-      .bg(t.background)
-      .border_b_1()
-      .border_color(t.border)
+      .bg(prefixTarget ? withAlpha(t.accent, "24") : t.background)
+      .when(prefixTarget, (el) => el.border_1().border_color(t.accent))
+      .when(!prefixTarget, (el) => el.border_b_1().border_color(t.border))
       .text_size(11.5)
       .on_click(() => run("pane.focus", { pane: paneId }))
       .when(status === "working", (el) =>
@@ -64,7 +72,10 @@ export default class MinimalPane extends View {
           .flex_1()
           .min_w(0)
           .truncate()
-          .text_color(p.focused ? t.foreground : t.dim)
+          .when(prefixTarget, (el) => el.font_medium())
+          .text_color(
+            prefixTarget ? t.accent : p.focused ? t.foreground : t.dim,
+          )
           .child(label),
       )
       .when(Boolean(p.branch), (el) =>
