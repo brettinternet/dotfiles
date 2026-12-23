@@ -76,7 +76,7 @@ tasks:
     desc: Run full local verification suite
     cmds:
       - task: check
-      - betterleaks git --redact --no-banner
+      - betterleaks git --redact --no-banner --ignore-file=.betterleaksignore
 
   check:
     desc: Run checks on tracked files

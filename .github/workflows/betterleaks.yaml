@@ -20,4 +20,4 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           install_args: betterleaks
-      - run: betterleaks git --redact --verbose --no-banner
+      - run: betterleaks git --redact --no-banner --ignore-file=.betterleaksignore
