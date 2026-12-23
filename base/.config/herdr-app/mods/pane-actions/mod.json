@@ -61,6 +61,12 @@
       "command": "pane-actions.popup-gdu",
       "group": "Popups",
       "words": "disk gdu storage floating popup"
+    },
+    {
+      "title": "Toggle fullscreen",
+      "command": "pane-actions.toggle-fullscreen",
+      "group": "Window",
+      "words": "window fullscreen full screen maximize"
     }
   ]
 }

@@ -73,6 +73,10 @@ export default class PaneActions extends View {
 
   async handleCommand(command, cx) {
     switch (command) {
+      case "toggle-fullscreen": {
+        globalThis.window.toggle_fullscreen();
+        break;
+      }
       case "focus-last-tab": {
         const active = spaces().find((s) => s.active);
         const visibleTabs = (active?.tabs ?? []).filter((t) => !t.settled);
