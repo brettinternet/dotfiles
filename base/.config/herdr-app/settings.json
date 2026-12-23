@@ -12,7 +12,7 @@
     }
   },
   "minimum_contrast": 1,
-  "pane_scrollbars": false,
+  "pane_scrollbars": true,
   "sounds": {
     "enabled": true
   },
