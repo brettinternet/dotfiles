@@ -22,20 +22,31 @@ class HerdrError(RuntimeError):
         self.detail = detail  # Herdr's own message; for matching only, never printed.
 
 
+def _session_socket_path(session: str) -> Path:
+    runtime_dir = (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
+    if runtime_dir:
+        runtime_candidate = Path(runtime_dir) / "herdr-core" / f"{session}.sock"
+        if runtime_candidate.exists():
+            return runtime_candidate
+    state_home = (os.environ.get("XDG_STATE_HOME") or "").strip() or str(Path.home() / ".local/state")
+    state_candidate = Path(state_home) / "herdr-core" / session / f"{session}.sock"
+    if state_candidate.exists() or not runtime_dir:
+        return state_candidate
+    return Path(runtime_dir) / "herdr-core" / f"{session}.sock"
+
+
 def herdr_core_socket_path(session: str | None = None) -> Path | None:
     if session is not None:
         explicit = (os.environ.get("HC_SOCKET") or "").strip()
         if explicit and (os.environ.get("HC_SESSION") or "default").strip() == session:
             return Path(explicit)
-        state_home = (os.environ.get("XDG_STATE_HOME") or "").strip() or str(Path.home() / ".local/state")
-        return Path(state_home) / "herdr-core" / session / f"{session}.sock"
+        return _session_socket_path(session)
     explicit = (os.environ.get("HC_SOCKET") or os.environ.get("HC_TERMINAL_SOCKET") or "").strip()
     if explicit:
         return Path(explicit)
     if (os.environ.get("HC_TERMINAL_ID") or "").strip():
         active = (os.environ.get("HC_SESSION") or "default").strip()
-        state_home = (os.environ.get("XDG_STATE_HOME") or "").strip() or str(Path.home() / ".local/state")
-        return Path(state_home) / "herdr-core" / active / f"{active}.sock"
+        return _session_socket_path(active)
     return None
 
 

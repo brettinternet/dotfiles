@@ -369,6 +369,19 @@ class AgentLauncherTests(unittest.TestCase):
         status = json.loads(self.run_agent("--status", "bl-1").stdout)["result"]["agent"]
         self.assertEqual("working", status["agent_status"])
 
+        # Linux XDG_RUNTIME_DIR/herdr-core/<session>.sock discovery works for --herdr-session.
+        runtime_dir = Path(self.server.tmp.name) / "run"
+        (runtime_dir / "herdr-core").mkdir(parents=True)
+        (runtime_dir / "herdr-core" / "default.sock").symlink_to(self.server.socket_path)
+        xdg_env = {k: v for k, v in self.environment.items() if not k.startswith("HC_")}
+        xdg_env["XDG_RUNTIME_DIR"] = str(runtime_dir)
+        xdg_list = subprocess.run(
+            [str(LAUNCHER), "--list", "--herdr-session", "default"],
+            env=xdg_env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(0, xdg_list.returncode, xdg_list.stdout + xdg_list.stderr)
+        self.assertIn("t0", [a["terminal_id"] for a in json.loads(xdg_list.stdout)["result"]["agents"]])
+
         # --wait-any wakes on state transitions, absent agents, and timeouts (exit 0 / 124).
         self.server.list_sequences = [
             [self.server.terminals["t0"], {**self.server.terminals["t1"], "status": {"app": "pi", "state": "working"}}],
