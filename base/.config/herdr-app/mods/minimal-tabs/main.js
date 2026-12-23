@@ -1,16 +1,146 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import {
+  checking,
+  focused,
   layout,
+  nextCommand,
   openOverlay,
   panes,
   props,
   run,
+  setShared,
   settings,
   spaces,
   theme,
   window,
 } from "herdr";
+
+const PREFIX_TIMEOUT_MS = 2500;
+const MODIFIER_KEYS = new Set([
+  "shift",
+  "control",
+  "alt",
+  "platform",
+  "meta",
+  "command",
+  "super",
+  "fn",
+  "function",
+  "capslock",
+]);
+const UNSHIFT = {
+  "!": "1",
+  "@": "2",
+  "#": "3",
+  "$": "4",
+  "%": "5",
+  "^": "6",
+  "&": "7",
+  "*": "8",
+  "(": "9",
+  ")": "0",
+  "<": ",",
+  "?": "/",
+  "{": "[",
+  "}": "]",
+};
+
+const PREFIX_ACTIONS = {
+  a: ["terminal.send_key", { keys: "ctrl-a" }],
+  "-": ["pane.split", { direction: "down" }],
+  s: ["pane.split", { direction: "down" }],
+  v: ["pane.split", { direction: "right" }],
+  "shift-s": ["pane-actions.split-before-down"],
+  "shift-v": ["pane-actions.split-before-right"],
+  ",": ["tab.rename"],
+  ".": ["pane.rename"],
+  "shift-,": ["window-title.set-tab-title-from-pane"],
+  c: ["tab.new"],
+  p: ["tab.prev"],
+  n: ["tab.next"],
+  "ctrl-p": ["pane-actions.last-pane"],
+  "shift-x": ["pane-actions.close-pane"],
+  "shift-d": ["tab.close", { confirmed: true }],
+  "=": ["pane-actions.equalize-panes"],
+  z: ["pane.zoom"],
+  b: ["layout.toggle", { id: "sidebar" }],
+  "shift-/": ["app.help"],
+  1: ["tab.select", { index: 1 }],
+  2: ["tab.select", { index: 2 }],
+  3: ["tab.select", { index: 3 }],
+  4: ["tab.select", { index: 4 }],
+  5: ["tab.select", { index: 5 }],
+  6: ["tab.select", { index: 6 }],
+  7: ["tab.select", { index: 7 }],
+  8: ["tab.select", { index: 8 }],
+  9: ["tab.select", { index: 9 }],
+  0: ["pane-actions.focus-last-tab"],
+  "alt-p": ["agent.prev"],
+  "alt-[": ["agent.prev"],
+  "alt-n": ["agent.next"],
+  "alt-]": ["agent.next"],
+  "alt-1": ["agent.select", { index: 1 }],
+  "alt-2": ["agent.select", { index: 2 }],
+  "alt-3": ["agent.select", { index: 3 }],
+  "alt-4": ["agent.select", { index: 4 }],
+  "alt-5": ["agent.select", { index: 5 }],
+  "alt-6": ["agent.select", { index: 6 }],
+  "alt-7": ["agent.select", { index: 7 }],
+  "alt-8": ["agent.select", { index: 8 }],
+  "alt-9": ["agent.select", { index: 9 }],
+  "shift-c": ["space.new"],
+  "shift-p": ["space.prev"],
+  "shift-[": ["space.prev"],
+  "shift-n": ["space.next"],
+  "shift-]": ["space.next"],
+  "shift-1": ["space.select", { index: 1 }],
+  "shift-2": ["space.select", { index: 2 }],
+  "shift-3": ["space.select", { index: 3 }],
+  "shift-4": ["space.select", { index: 4 }],
+  "shift-5": ["space.select", { index: 5 }],
+  "shift-6": ["space.select", { index: 6 }],
+  "shift-7": ["space.select", { index: 7 }],
+  "shift-8": ["space.select", { index: 8 }],
+  "shift-9": ["space.select", { index: 9 }],
+  "shift-0": ["pane-actions.focus-last-space"],
+  "`": ["last-workspace.toggle"],
+  "shift-left": ["pane.swap", { direction: "left" }],
+  "shift-right": ["pane.swap", { direction: "right" }],
+  "shift-up": ["pane.swap", { direction: "up" }],
+  "shift-down": ["pane.swap", { direction: "down" }],
+  h: ["pane.go", { direction: "left" }],
+  j: ["pane.go", { direction: "down" }],
+  k: ["pane.go", { direction: "up" }],
+  l: ["pane.go", { direction: "right" }],
+  "ctrl-h": ["seamless-navigation.navigate-left"],
+  "ctrl-j": ["seamless-navigation.navigate-down"],
+  "ctrl-k": ["seamless-navigation.navigate-up"],
+  "ctrl-l": ["seamless-navigation.navigate-right"],
+  space: ["app.palette"],
+  o: ["mod.open", { name: "space-picker" }],
+  "ctrl-o": ["mod.open", { name: "workspace-overview" }],
+  "shift-o": ["mod.open", { name: "dev-dir-picker" }],
+  f: ["mod.open", { name: "file-path-picker" }],
+  w: ["mod.open", { name: "worktrunk" }],
+  t: ["pane-actions.popup-shell"],
+  g: ["pane-actions.popup-lazygit"],
+  "shift-g": ["mod.open", { name: "changes" }],
+  u: ["pane-actions.popup-gdu"],
+};
+
+function formatKeystroke(e) {
+  const raw = (e.key ?? "").toLowerCase();
+  if (!raw || MODIFIER_KEYS.has(raw)) return null;
+  const key = raw === " " ? "space" : (UNSHIFT[raw] ?? raw);
+  const parts = [];
+  if (e.modifiers?.control) parts.push("ctrl");
+  if (e.modifiers?.alt) parts.push("alt");
+  if (e.modifiers?.shift || raw in UNSHIFT) parts.push("shift");
+  if (e.modifiers?.platform) parts.push("cmd");
+  parts.push(key);
+  return parts.join("-");
+}
 
 function cleanTitle(raw) {
   return (raw ?? "")
@@ -50,9 +180,73 @@ function tabLabel(tab, lead) {
 }
 
 export default class MinimalTabs extends View {
-  init() {
+  init(_props, cx) {
     this.scroll = ScrollHandle.new();
     this.pressed = null;
+    this.handle = cx.focus_handle();
+    this.prefixActive = false;
+    this.prefixToken = 0;
+    this.returnPane = null;
+    this.returnTerminal = null;
+    if (!checking()) {
+      cx.spawn(async (cx) => {
+        for (;;) {
+          const command = await nextCommand();
+          if (command === "prefix") {
+            if (this.prefixActive) {
+              this.exitPrefix(cx, true);
+            } else {
+              this.enterPrefix(cx);
+            }
+          }
+        }
+      });
+    }
+  }
+
+  enterPrefix(cx) {
+    const f = focused();
+    this.returnPane = f?.pane ?? null;
+    this.returnTerminal = f?.terminal ?? null;
+    this.prefixActive = true;
+    const token = ++this.prefixToken;
+    setShared("prefix.active", true);
+    this.handle.focus();
+    cx.notify();
+    cx.timer.after(PREFIX_TIMEOUT_MS, (cx) => {
+      if (this.prefixActive && this.prefixToken === token) {
+        this.exitPrefix(cx, true);
+      }
+    });
+  }
+
+  exitPrefix(cx, restoreFocus = true) {
+    if (!this.prefixActive) return;
+    this.prefixActive = false;
+    setShared("prefix.active", false);
+    if (restoreFocus) {
+      if (this.returnPane) run("pane.focus", { pane: this.returnPane });
+      else if (this.returnTerminal)
+        run("pane.focus", { terminal: this.returnTerminal });
+    }
+    cx.notify();
+  }
+
+  handlePrefixKey(e, cx) {
+    if (!this.prefixActive) return;
+    const stroke = formatKeystroke(e);
+    if (!stroke) return;
+    cx.stop_propagation();
+    if (stroke === "escape" || stroke === "ctrl-a") {
+      this.exitPrefix(cx, true);
+      return;
+    }
+    const action = PREFIX_ACTIONS[stroke];
+    this.exitPrefix(cx, true);
+    if (action) {
+      const [cmd, args] = action;
+      run(cmd, args ?? {});
+    }
   }
 
   render() {
@@ -83,6 +277,8 @@ export default class MinimalTabs extends View {
 
     return h_flex()
       .id("minimal-tabs")
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => this.handlePrefixKey(e, cx))
       .size_full()
       .min_w(0)
       .pl(Math.max(8, lightsPadding))
@@ -98,6 +294,7 @@ export default class MinimalTabs extends View {
           run(e.delta_lines.y > 0 ? "tab.prev" : "tab.next");
         }
       })
+      .when(!hasMultipleTabs, (bar) => bar.child(div().flex_1()))
       .when(tabs.length > 1, (bar) =>
         bar.child(
           h_flex()
@@ -200,6 +397,25 @@ export default class MinimalTabs extends View {
                   );
               }),
             ),
+        ),
+      )
+      .when(this.prefixActive, (bar) =>
+        bar.child(
+          h_flex()
+            .flex_none()
+            .px(6)
+            .h(18)
+            .rounded(4)
+            .items_center()
+            .gap(4)
+            .bg(t.selected)
+            .border_1()
+            .border_color(t.accent)
+            .text_size(10.5)
+            .font_medium()
+            .text_color(t.accent)
+            .child(div().size(5).rounded_full().bg(t.accent))
+            .child("^A"),
         ),
       );
   }
