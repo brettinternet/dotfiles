@@ -60,7 +60,6 @@ const PREFIX_ACTIONS = {
   c: ["tab.new"],
   p: ["tab.prev"],
   n: ["tab.next"],
-  "ctrl-p": ["pane-actions.last-pane"],
   "shift-x": ["pane-actions.close-pane"],
   "shift-d": ["tab.close", { confirmed: true }],
   "=": ["pane-actions.equalize-panes"],
@@ -95,6 +94,8 @@ const PREFIX_ACTIONS = {
   "shift-[": ["space.prev"],
   "shift-n": ["space.next"],
   "shift-]": ["space.next"],
+  "ctrl-p": ["pane-actions.prev-machine"],
+  "ctrl-n": ["pane-actions.next-machine"],
   "shift-1": ["space.select", { index: 1 }],
   "shift-2": ["space.select", { index: 2 }],
   "shift-3": ["space.select", { index: 3 }],
@@ -192,6 +193,8 @@ export default class MinimalTabs extends View {
     this.returnPane = null;
     this.returnTerminal = null;
     if (!checking()) {
+      setShared("prefix.active", false);
+      setShared("prefix.pane", null);
       cx.spawn(async (cx) => {
         for (;;) {
           const command = await nextCommand();
@@ -219,11 +222,12 @@ export default class MinimalTabs extends View {
     this.prefixActive = true;
     const token = ++this.prefixToken;
     setShared("prefix.active", true);
+    setShared("prefix.pane", this.returnPane);
     this.handle.focus();
     cx.notify();
     cx.timer.after(PREFIX_TIMEOUT_MS, (cx) => {
       if (this.prefixActive && this.prefixToken === token) {
-        this.exitPrefix(cx, true);
+        this.exitPrefix(cx, this.handle.is_focused());
       }
     });
   }
@@ -232,6 +236,7 @@ export default class MinimalTabs extends View {
     if (!this.prefixActive) return;
     this.prefixActive = false;
     setShared("prefix.active", false);
+    setShared("prefix.pane", null);
     if (restoreFocus) {
       if (this.returnPane) run("pane.focus", { pane: this.returnPane });
       else if (this.returnTerminal)

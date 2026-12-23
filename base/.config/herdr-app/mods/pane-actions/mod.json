@@ -15,6 +15,18 @@
       "words": "space workspace last end 0"
     },
     {
+      "title": "Next machine (first space)",
+      "command": "pane-actions.next-machine",
+      "group": "Spaces",
+      "words": "machine remote host next space workspace"
+    },
+    {
+      "title": "Previous machine (first space)",
+      "command": "pane-actions.prev-machine",
+      "group": "Spaces",
+      "words": "machine remote host previous prev space workspace"
+    },
+    {
       "title": "Equalize panes",
       "command": "pane-actions.equalize-panes",
       "group": "Panes",

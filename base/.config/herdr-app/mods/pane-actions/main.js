@@ -90,6 +90,34 @@ export default class PaneActions extends View {
         if (last) run("space.select", { id: last.id });
         break;
       }
+      case "next-machine":
+      case "prev-machine": {
+        const list = spaces();
+        const groups = [];
+        const byMachine = new Map();
+        for (const s of list) {
+          const key = s.machine ?? "";
+          let group = byMachine.get(key);
+          if (!group) {
+            group = { key, first: s };
+            byMachine.set(key, group);
+            groups.push(group);
+          }
+        }
+        if (groups.length < 2) break;
+        const active = list.find((s) => s.active);
+        const currentKey = active ? (active.machine ?? "") : null;
+        const currentIdx = groups.findIndex((g) => g.key === currentKey);
+        const step = command === "next-machine" ? 1 : -1;
+        const targetIdx =
+          currentIdx < 0
+            ? step > 0
+              ? 0
+              : groups.length - 1
+            : (currentIdx + step + groups.length) % groups.length;
+        run("space.select", { id: groups[targetIdx].first.id });
+        break;
+      }
       case "close-pane": {
         const f = focused();
         const active = spaces().find((s) => s.active);
