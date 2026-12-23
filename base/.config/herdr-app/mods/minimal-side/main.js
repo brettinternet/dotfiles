@@ -102,7 +102,7 @@ export default class MinimalSide extends View {
                 .min_w(0)
                 .truncate()
                 .text_size(12.5)
-                .text_color(s.active ? t.foreground : t.muted)
+                .text_color(s.active ? t.accent : t.muted)
                 .when(s.active, (el) => el.font_medium())
                 .child(s.name),
             )
@@ -185,7 +185,7 @@ export default class MinimalSide extends View {
                     .min_w(0)
                     .truncate()
                     .text_size(12)
-                    .text_color(a.focused ? t.foreground : t.muted)
+                    .text_color(a.focused ? t.accent : t.muted)
                     .when(a.focused, (el) => el.font_medium())
                     .child(a.space_name),
                 )

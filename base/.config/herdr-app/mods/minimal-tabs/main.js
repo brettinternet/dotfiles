@@ -128,9 +128,11 @@ export default class MinimalTabs extends View {
                   .cursor_pointer()
                   .text_size(12)
                   .bg(tab.active ? t.selected : "#00000000")
-                  .text_color(tab.active ? t.foreground : t.dim)
+                  .text_color(tab.active ? t.accent : t.dim)
                   .hover((s) =>
-                    s.bg(tab.active ? t.selected : t.hover).text_color(t.foreground),
+                    s
+                      .bg(tab.active ? t.selected : t.hover)
+                      .text_color(tab.active ? t.accent : t.foreground),
                   )
                   .on_mouse_down("left", (e, cx) => {
                     cx.stop_propagation();
