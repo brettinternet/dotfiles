@@ -13,7 +13,6 @@ delta = "latest"
 slsa-verifier = "latest"
 cosign = "latest"
 gdu = "latest"
-herdr = { version = "latest", minimum_release_age = "0", postinstall = 'mkdir -p "$HOME/.local/bin" && ln -sf "$MISE_TOOL_INSTALL_PATH/herdr" "$HOME/.local/bin/herdr"' }
 "github:followcat/hc-tui" = { version = "latest", minimum_release_age = "0" }
 # Explicit backend: packslip does not resolve Worktrunk's nested release binaries,
 # and aqua rejects releases signed from non-version tags.
@@ -38,8 +37,7 @@ jq = "latest"
 
 # lsp
 # These servers cover the languages edited on every machine, including the
-# Arch/Debian servers. Python and Node are base runtimes because the shared
-# Herdr plugins use them.
+# Arch/Debian servers.
 lua-language-server = "latest"
 marksman = "latest"
 ruff = "latest"

@@ -37,7 +37,7 @@ is_remote() {
   [[ -n "${SSH_CONNECTION:-}" || -n "${SSH_TTY:-}" || -n "${SSH_CLIENT:-}" ]]
 }
 
-herdr_core_context() {
+herdr_context() {
   [[ -n "${HC_TERMINAL_ID:-}" ]] || return 1
   command -v herdr-app >/dev/null 2>&1 || return 1
   command -v jq >/dev/null 2>&1 || return 1
@@ -50,43 +50,6 @@ herdr_core_context() {
     ' <<<"$ls_out" 2>/dev/null
   )" || return 1
   [[ -n "$found" ]]
-}
-
-herdr_classic_context() {
-  [[ "${HERDR_ENV:-}" == "1" ]] || return 1
-  [[ -n "${HERDR_PANE_ID:-}" ]] || return 1
-  command -v herdr >/dev/null 2>&1 || return 1
-  command -v jq >/dev/null 2>&1 || return 1
-
-  local response pane_id
-  response="$(herdr pane current --current 2>/dev/null)" || return 1
-  pane_id="$(jq -er '.result.pane.pane_id' <<<"$response" 2>/dev/null)" || return 1
-  [[ -n "$pane_id" ]]
-}
-
-herdr_context() {
-  herdr_core_context || herdr_classic_context
-}
-
-herdr_split_direction() {
-  local layout direction
-  layout="$(herdr pane layout --pane "$HERDR_PANE_ID" 2>/dev/null)" || {
-    printf '%s\n' right
-    return
-  }
-  direction="$(
-    jq -er --arg pane "$HERDR_PANE_ID" '
-      first(
-        .result.layout.panes[]?
-        | select(.pane_id == $pane)
-        | .rect
-        | select((.width | type) == "number" and (.height | type) == "number")
-        | select(.width > 0 and .height > 0)
-      )
-      | if .height * 2 > .width then "down" else "right" end
-    ' <<<"$layout" 2>/dev/null
-  )" || direction=right
-  printf '%s\n' "$direction"
 }
 
 tmux_context() {
@@ -122,7 +85,7 @@ resolve_auto_mode() {
   fi
 
   if is_remote; then
-    if [[ "${HERDR_ENV:-}" == "1" || -n "${HC_TERMINAL_ID:-}" ]]; then
+    if [[ -n "${HC_TERMINAL_ID:-}" ]]; then
       printf 'context-editor: Herdr control is unavailable; using current-terminal Neovim over SSH\n' >&2
     elif [[ -n "${TMUX:-}" ]]; then
       printf 'context-editor: tmux control is unavailable; using current-terminal Neovim over SSH\n' >&2
@@ -178,7 +141,7 @@ run_child() {
   exit "$status"
 }
 
-herdr_core_pane_closed() {
+herdr_pane_closed() {
   local target=$1 pane_id terminal_id out rc=0
   pane_id=${target%%:*}
   terminal_id=${target#*:}
@@ -197,12 +160,6 @@ herdr_core_pane_closed() {
   ! jq -e --arg pane "$pane_id" '
     any(.spaces[]?.tabs[]?.terminals[]?; .pane == $pane)
   ' <<<"$ls_out" >/dev/null 2>&1
-}
-
-herdr_pane_closed() {
-  local pane_id=$1 stderr
-  stderr="$(herdr pane get "$pane_id" 2>&1 >/dev/null)" && return 1
-  jq -e '.error.code == "pane_not_found"' <<<"$stderr" >/dev/null 2>&1
 }
 
 tmux_pane_closed() {
@@ -256,8 +213,9 @@ shell_join() {
   printf '%s\n' "$command"
 }
 
-run_herdr_core() {
+run_herdr() {
   local kind=$1 file=$2 nvim=$3 ls_out caller_info caller_space caller_pane created pane_id='' tab_id='' terminal_id='' completion_file='' argv_json payload status=0
+  herdr_context || die "mode '$kind' requires a reachable current Herdr pane"
   ls_out="$(herdr-app ls 2>/dev/null)" || die "could not inspect Herdr window"
   caller_info="$(
     jq -er --arg term "$HC_TERMINAL_ID" '
@@ -280,7 +238,7 @@ run_herdr_core() {
     argv_json="$(jq -nc --arg nvim "$nvim" --arg file "$file" '[$nvim, $file, "-c", "setlocal wrap"]')"
   fi
 
-  cleanup_herdr_core() {
+  cleanup_herdr() {
     if [[ -n "${tab_id:-}" ]]; then
       herdr-app 'do' tab.close "$(jq -nc --arg id "$tab_id" '{id: $id, confirmed: true}')" >/dev/null 2>&1 || true
     elif [[ -n "${pane_id:-}" ]]; then
@@ -288,13 +246,13 @@ run_herdr_core() {
     fi
     [[ -z "${completion_file:-}" || ! -e "${completion_file:-}" ]] || unlink "$completion_file"
   }
-  abort_herdr_core() {
-    cleanup_herdr_core
+  abort_herdr() {
+    cleanup_herdr
     trap - EXIT HUP INT TERM
     exit 130
   }
-  trap cleanup_herdr_core EXIT
-  trap abort_herdr_core HUP INT TERM
+  trap cleanup_herdr EXIT
+  trap abort_herdr HUP INT TERM
 
   if [[ "$kind" == "herdr-tab" ]]; then
     payload="$(jq -nc --arg name editor --arg space "$caller_space" --arg folder "$PWD" --argjson argv "$argv_json" \
@@ -317,62 +275,7 @@ run_herdr_core() {
     return 0
   fi
 
-  wait_for_child "$completion_file" herdr_core_pane_closed "$pane_id:$terminal_id" || status=$?
-  cleanup_herdr_core
-  trap - EXIT HUP INT TERM
-  return "$status"
-}
-
-run_herdr() {
-  local kind=$1 file=$2 nvim=$3 created pane_id='' tab_id='' current workspace_id direction completion_file='' child_command status=0
-  if herdr_core_context; then
-    run_herdr_core "$kind" "$file" "$nvim"
-    return $?
-  fi
-  herdr_classic_context || die "mode '$kind' requires a reachable current Herdr pane"
-  if [[ "$wait_editor" -eq 1 ]]; then
-    completion_file="$(mktemp "${TMPDIR:-/tmp}/context-editor.XXXXXX")" || die "could not create completion file"
-    : >"$completion_file"
-  fi
-
-  cleanup_herdr() {
-    if [[ -n "$tab_id" ]]; then
-      herdr tab close "$tab_id" >/dev/null 2>&1 || true
-    elif [[ -n "$pane_id" ]]; then
-      herdr pane close "$pane_id" >/dev/null 2>&1 || true
-    fi
-    [[ -z "$completion_file" || ! -e "$completion_file" ]] || unlink "$completion_file"
-  }
-  abort_herdr() {
-    cleanup_herdr
-    trap - EXIT HUP INT TERM
-    exit 130
-  }
-  trap cleanup_herdr EXIT
-  trap abort_herdr HUP INT TERM
-
-  if [[ "$kind" == "herdr-tab" ]]; then
-    current="$(herdr pane current --current 2>/dev/null)" || die "could not read current Herdr pane"
-    workspace_id="$(jq -er '.result.pane.workspace_id' <<<"$current")" || die "Herdr did not return the current workspace"
-    created="$(herdr tab create --workspace "$workspace_id" --cwd "$PWD" --label editor --focus)" || die "could not create Herdr tab"
-    pane_id="$(jq -er '.result.root_pane.pane_id' <<<"$created")" || die "Herdr did not return a root pane"
-    tab_id="$(jq -er '.result.tab.tab_id' <<<"$created")" || die "Herdr did not return a tab"
-  else
-    direction="$(herdr_split_direction)"
-    created="$(herdr pane split "$HERDR_PANE_ID" --direction "$direction" --cwd "$PWD" --focus)" || die "could not split current Herdr pane"
-    pane_id="$(jq -er '.result.pane.pane_id' <<<"$created")" || die "Herdr did not return a pane"
-  fi
-
-  if [[ "$wait_editor" -eq 0 ]]; then
-    child_command="exec $(shell_join "$nvim" "$file" -c 'setlocal wrap')"
-    herdr pane run "$pane_id" "$child_command" >/dev/null || die "could not start Neovim in Herdr pane $pane_id"
-    trap - EXIT HUP INT TERM
-    return 0
-  fi
-
-  child_command="$(shell_join "$self" --child "$file" "$completion_file" "$nvim")"
-  herdr pane run "$pane_id" "$child_command" >/dev/null || die "could not start Neovim in Herdr pane $pane_id"
-  wait_for_child "$completion_file" herdr_pane_closed "$pane_id" || status=$?
+  wait_for_child "$completion_file" herdr_pane_closed "$pane_id:$terminal_id" || status=$?
   cleanup_herdr
   trap - EXIT HUP INT TERM
   return "$status"

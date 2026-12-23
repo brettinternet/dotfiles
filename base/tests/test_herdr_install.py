@@ -20,24 +20,22 @@ class HerdrShellTests(unittest.TestCase):
             for command in ("uname", "tty"):
                 (bin_dir / command).chmod(0o755)
 
-            for env_var in ("HERDR_ENV", "HC_TERMINAL_ID"):
-                with self.subTest(env_var=env_var):
-                    script = f'. "{BASE / ".profile"}"; printf "%s" "${{TMOUT-unset}}"'
-                    environment = {
-                        "HOME": str(root),
-                        "PATH": f"{bin_dir}:/usr/bin:/bin",
-                        "TERM": "xterm-256color",
-                        env_var: "1",
-                    }
-                    completed = subprocess.run(
-                        ["sh", "-c", script],
-                        env=environment,
-                        text=True,
-                        capture_output=True,
-                        check=False,
-                    )
-                    self.assertEqual(0, completed.returncode, completed.stderr)
-                    self.assertEqual("unset", completed.stdout)
+            script = f'. "{BASE / ".profile"}"; printf "%s" "${{TMOUT-unset}}"'
+            environment = {
+                "HOME": str(root),
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "TERM": "xterm-256color",
+                "HC_TERMINAL_ID": "1",
+            }
+            completed = subprocess.run(
+                ["sh", "-c", script],
+                env=environment,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(0, completed.returncode, completed.stderr)
+            self.assertEqual("unset", completed.stdout)
 
 
 if __name__ == "__main__":

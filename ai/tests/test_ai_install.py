@@ -74,9 +74,6 @@ class AiInstallTests(unittest.TestCase):
         mise = fake_bin / "mise"
         mise.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$HOME/mise.log"\n')
         mise.chmod(0o755)
-        herdr = fake_bin / "herdr"
-        herdr.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$HOME/herdr.log"\n')
-        herdr.chmod(0o755)
         self.environment["PATH"] = f"{fake_bin}:{self.environment['PATH']}"
         self.environment["MISE_BIN"] = str(mise)
         return log
@@ -559,11 +556,6 @@ class AiInstallTests(unittest.TestCase):
         claude_ext.symlink_to(ext_skill)
         agents_ext = self.home / ".agents/skills/security-audit"
         agents_ext.symlink_to(ext_skill)
-
-        # Make fake herdr fail on uninstall to confirm uninstall-ai still finishes cleanup.
-        fake_herdr = Path(self.environment["PATH"].split(":")[0]) / "herdr"
-        fake_herdr.write_text("#!/bin/sh\nexit 1\n")
-        fake_herdr.chmod(0o755)
 
         settings = self.home / ".claude/settings.json"
         settings.parent.mkdir(parents=True, exist_ok=True)
@@ -1122,13 +1114,9 @@ esac
         log = self.home / "agent-calls.log"
         gate_file = self.home / "gate.out"
 
-        herdr = fake_bin / "herdr"
-        herdr.write_text(
-            "#!/usr/bin/env bash\n"
-            "echo '{\"error\":{\"code\":\"agent_not_found\"}}' >&2\n"
-            "exit 1\n"
-        )
-        herdr.chmod(0o755)
+        hc = fake_bin / "hc"
+        hc.write_text("#!/usr/bin/env bash\nexit 3\n")
+        hc.chmod(0o755)
         gh = fake_bin / "gh"
         gh.write_text("#!/usr/bin/env bash\nprintf 'acme/app\\n'\n")
         gh.chmod(0o755)
@@ -1229,20 +1217,29 @@ esac
         home_bin.mkdir()
         log = self.home / "agent-calls.log"
         gate_file = self.home / "gate.out"
-        herdr_state = self.home / "herdr.state"
+        hc_state = self.home / "hc.state"
         fail_pr_file = self.home / "fail.pr"
 
-        herdr = fake_bin / "herdr"
-        herdr.write_text(
+        hc = fake_bin / "hc"
+        hc.write_text(
             "#!/usr/bin/env bash\n"
-            'if [[ -f "$HERDR_STATE_FILE" ]]; then\n'
-            '  cat "$HERDR_STATE_FILE"\n'
+            'if [[ -f "$HC_STATE_FILE" ]]; then\n'
+            '  cat "$HC_STATE_FILE"\n'
             "  exit 0\n"
             "fi\n"
-            "echo '{\"error\":{\"code\":\"agent_not_found\"}}' >&2\n"
-            "exit 1\n"
+            "exit 3\n"
         )
-        herdr.chmod(0o755)
+        hc.chmod(0o755)
+        herdr_app = fake_bin / "herdr-app"
+        herdr_app.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [[ "$1" == "status" ]]; then\n'
+            '  printf \'{"focused_pane":"p9"}\\n\'\n'
+            'elif [[ "$1" == "ls" ]]; then\n'
+            '  printf \'{"spaces":[{"id":"sp1","tabs":[{"id":"tb1","terminals":[{"terminal":"t9","pane":"p9"}]}]}]}\\n\'\n'
+            "fi\n"
+        )
+        herdr_app.chmod(0o755)
         gh = fake_bin / "gh"
         gh.write_text("#!/usr/bin/env bash\nprintf 'acme/app\\n'\n")
         gh.chmod(0o755)
@@ -1254,7 +1251,7 @@ esac
             "  exit 1\n"
             "fi\n"
             'if [[ -n ${FOCUS_AFTER_CALL:-} ]]; then\n'
-            '  printf \'%s\\n\' \'{"result":{"agent":{"agent_status":"done","focused":true}}}\' > "$HERDR_STATE_FILE"\n'
+            '  printf \'%s\\n\' \'{"address":"t9","state":"live","status":{"state":"done"}}\' > "$HC_STATE_FILE"\n'
             "fi\n"
             'if [[ -n ${NEXT_GATE_CONTENT:-} ]]; then\n'
             '  printf \'%s\' "$NEXT_GATE_CONTENT" > "$GATE_FILE"\n'
@@ -1270,7 +1267,7 @@ esac
             "XDG_STATE_HOME": str(self.home / "state"),
             "AGENT_CALLS_LOG": str(log),
             "GATE_FILE": str(gate_file),
-            "HERDR_STATE_FILE": str(herdr_state),
+            "HC_STATE_FILE": str(hc_state),
             "FAIL_PR_FILE": str(fail_pr_file),
             "REVIEW_RETENTION": "5m",
             "REVIEW_AUTHORS": "alice",
@@ -1336,7 +1333,7 @@ esac
         self.assertEqual(6, len(calls))
         self.assertIn("--incremental 14", calls[5])
 
-        herdr_state.unlink()
+        hc_state.unlink()
         run_job(0)
         calls = log.read_text().splitlines()
         self.assertEqual(7, len(calls))

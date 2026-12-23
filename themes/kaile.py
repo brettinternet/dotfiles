@@ -4,7 +4,6 @@ import argparse
 import json
 import re
 import sys
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -232,18 +231,6 @@ def validate_manual_consumers(palette: dict) -> list[str]:
     for value in set(re.findall(r"#[0-9a-fA-F]{6,8}", vscode_path.read_text())):
         if value[:7].lower() not in allowed:
             errors.append(f"{vscode_path.relative_to(ROOT)} uses unknown color {value}")
-
-    herdr_path = ROOT / "base/.config/herdr/config.toml"
-    herdr = tomllib.loads(herdr_path.read_text())["theme"]["custom"]
-    expected = {
-        "active_row_bg": semantic["surfaceActive"],
-        "selection_bg": semantic["surfaceSelection"],
-        "surface0": semantic["surfaceRaised"],
-        "surface1": semantic["surfaceActive"],
-        "surface_dim": semantic["textOnBlue"],
-    }
-    if herdr != expected:
-        errors.append(f"{herdr_path.relative_to(ROOT)} does not match semantic Kaile roles")
     return errors
 
 

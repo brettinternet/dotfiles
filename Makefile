@@ -19,7 +19,7 @@ help:
 		'  make update-mise   update tools installed by mise' \
 		'  make update-pi     update installed Pi extensions and model catalogs' \
 		'  make update-hunk   update installed Hunk extensions' \
-		'  make update-herdr  update herdr-core and GitHub-installed Herdr plugins' \
+		'  make update-herdr  update herdr-core (hc)' \
 		'  make update-brew   update Homebrew formulae and casks' \
 		'  make update-gh     update GitHub CLI extensions' \
 		'  make update-nvim   update Neovim plugins' \
@@ -82,20 +82,8 @@ update-hunk:
 update-herdr:
 	@if command -v hc >/dev/null 2>&1; then \
 		hc update || exit; \
-	fi
-	@if ! command -v herdr >/dev/null 2>&1; then \
-		printf '%s\n' 'Skipping Herdr plugin update: herdr is not installed'; \
-	elif ! command -v jq >/dev/null 2>&1; then \
-		printf '%s\n' 'Skipping Herdr plugin update: jq is not installed'; \
 	else \
-		sources=$$(herdr plugin list --json | jq -r '.result.plugins[].source | select(.kind == "github") | .owner + "/" + .repo + (if (.subdir // "") == "" then "" else "/" + .subdir end)' | sort -u); \
-		if [ -z "$$sources" ]; then \
-			printf '%s\n' 'Skipping Herdr plugin update: no GitHub plugins installed'; \
-		else \
-			printf '%s\n' "$$sources" | while IFS= read -r source; do \
-				herdr plugin install "$$source" --yes || exit; \
-			done; \
-		fi; \
+		printf '%s\n' 'Skipping herdr-core update: hc is not installed'; \
 	fi
 
 update-brew:

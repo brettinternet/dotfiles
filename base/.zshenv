@@ -1,5 +1,5 @@
 # zsh reads only this file for non-interactive commands such as `ssh host cmd`.
-# Daemons started that way (an auto-started herdr server and its plugins)
+# Daemons started that way (an auto-started herdr-core server)
 # otherwise get sshd's bare PATH, macOS's system python3, and the POSIX locale
 # (breaking multibyte prompt width calculation in zsh/zle). Interactive shells
 # still configure PATH in .profile/.zshrc; mise activate takes precedence there.

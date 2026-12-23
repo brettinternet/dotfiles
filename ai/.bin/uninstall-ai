@@ -130,11 +130,6 @@ def main() -> int:
         ),
     )
 
-    herdr = shutil.which("herdr")
-    if herdr:
-        for name in ("pi", "claude", "codex"):
-            run(herdr, "integration", "uninstall", name, check=False)
-
     remove_generated_file(HOME / ".config/mise/conf.d/40-ai.toml", GENERATED_MARKER)
     remove_generated_file(HOME / ".local/state/dotfiles/ai-tools", GENERATED_MARKER)
     return 0

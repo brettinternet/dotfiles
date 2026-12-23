@@ -59,8 +59,7 @@ $env.config.keybindings ++= [
 
 let prompt_hostname = (sys host | get hostname | str replace --regex '\.local$' '')
 let show_prompt_hostname = (
-    $env.HERDR_ENV? == null
-    and $env.HC_TERMINAL_ID? == null
+    $env.HC_TERMINAL_ID? == null
     and ($env.SSH_CLIENT? != null or $env.SSH_TTY? != null)
 )
 

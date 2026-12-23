@@ -97,9 +97,6 @@
       glob: true
       path: base/.config/mise/conf.d/*
       if: "command -v mise >/dev/null 2>&1"
-    ~/.config/herdr/config.toml:
-      path: base/.config/herdr/config.toml
-      backup: true
     ~/.config/herdr-app/settings.json:
       path: base/.config/herdr-app/settings.json
       backup: true
@@ -195,58 +192,6 @@
     # Allow direnv access to ~/.envrc
     - ['command -v direnv >/dev/null 2>&1 && direnv allow "$HOME" || true']
     - ['[ -f "$HOME/.zinit/plugins/mise/mise" ] && chmod u+x "$HOME/.zinit/plugins/mise/mise" || true']
-    - command: |
-        set -eu
-        if ! command -v herdr >/dev/null 2>&1; then
-          echo 'herdr not on PATH; skipping local plugins (mise install herdr)'
-          exit 0
-        fi
-        if ! command -v jq >/dev/null 2>&1; then
-          echo 'jq not on PATH; skipping herdr plugins'
-          exit 0
-        fi
-        if [ ! -d "$HOME/.config/herdr/plugins/config/drovr" ]; then
-          env -u HERDR_SOCKET_PATH herdr plugin install "AVGVSTVS96/herdr-drovr" --yes
-          echo 'herdr plugin: drovr'
-        fi
-        if [ ! -d "$HOME/.config/herdr/plugins/config/heeler" ]; then
-          env -u HERDR_SOCKET_PATH herdr plugin install "ZingerLittleBee/Heeler/plugin" --ref main --yes
-          echo 'herdr plugin: heeler'
-        fi
-        installed="$(herdr plugin list --json)"
-        for plugin in \
-          command-palette \
-          last-workspace \
-          pane-collapse \
-          pane-equalize \
-          pane-rotate \
-          pane-title \
-          previous-pane-focus \
-          seamless-navigation \
-          window-title
-        do
-          legacy_plugin_id="brett.$plugin"
-          plugin_id="brettinternet.$plugin"
-          source="brettinternet/herdr-plugins/$plugin"
-          if printf '%s' "$installed" | jq -e --arg id "$legacy_plugin_id" \
-            '.result.plugins[] | select(.plugin_id == $id and .source.kind == "github")' \
-            >/dev/null; then
-            herdr plugin uninstall "$legacy_plugin_id"
-          elif printf '%s' "$installed" | jq -e --arg id "$legacy_plugin_id" \
-            '.result.plugins[] | select(.plugin_id == $id and .source.kind == "local")' \
-            >/dev/null; then
-            herdr plugin unlink "$legacy_plugin_id"
-          fi
-          if ! printf '%s' "$installed" | jq -e --arg id "$plugin_id" \
-            '.result.plugins[] | select(.plugin_id == $id)' \
-            >/dev/null; then
-            herdr plugin install "$source" --yes
-            echo "herdr plugin: $plugin_id"
-          fi
-        done
-      description: Install herdr plugins
-      stdout: true
-      stderr: true
     - command: |
         set -eu
         if command -v herdr-core >/dev/null 2>&1 || [ -x "$HOME/.local/bin/herdr-core" ]; then

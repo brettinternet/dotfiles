@@ -137,7 +137,7 @@ agent --wait-any alice --until absent                # wait strictly until alice
 agent --wait-any alice bob --timeout 0s --exit-on-timeout  # poll once; exit 124 if still working
 ```
 
-Use `-p`, not a native prompt arg, with Herdr placement. `agent` auto-detects `herdr-core` (`HC_TERMINAL_ID`/`HC_TERMINAL_SOCKET`, with `herdr-app` layout/focus when open) and classic Herdr (`HERDR_ENV=1`). `--wait` returns 0 on exit; it is not a success code. Ctrl-C detaches; SIGTERM under `--wait` closes the pane/terminal. For non-agent commands use `hc run --bg` (or `pane` in classic Herdr). See `agent --help`.
+Use `-p`, not a native prompt arg, with Herdr placement. `agent` runs against `herdr-core` (`HC_TERMINAL_ID`/`HC_TERMINAL_SOCKET`, with `herdr-app` layout/focus when open). `--wait` returns 0 on exit; it is not a success code. Ctrl-C detaches; SIGTERM under `--wait` closes the terminal. For non-agent commands use `hc run --bg` or `pane`. See `agent --help`.
 
 Scheduled jobs (Noon):
 
@@ -171,9 +171,8 @@ guidance to the Noon PR review job (for longer rubrics, point it at a file such 
 
 ## Herdr
 
-`herdr-core` (`hc` / `herdr-app`) tracks agent lifecycle natively through OSC 7501/7577 (Pi reports via `pi-agent-state` in `pi-extensions`). For classic `herdr`, `make ai` still installs available integrations when `herdr` is on `PATH`:
+`herdr-core` (`hc` / `herdr-app`) tracks agent lifecycle natively through OSC 7501/7577 (Pi reports via `pi-agent-state` in `pi-extensions`):
 
 ```sh
-hc server status              # herdr-core runtime
-herdr integration status      # classic herdr integrations (when installed)
+hc server status
 ```

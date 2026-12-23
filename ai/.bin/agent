@@ -26,7 +26,7 @@
 #                                            # block until exit; SIGTERM closes it, Ctrl-C detaches
 #   agent alice -t --close-on-done -p 'Review this diff'
 #                                            # submit once ready, so Herdr's startup check can pass
-#   herdr agent wait alice --until done      # wait for done (not proof the task succeeded)
+#   hc wait alice --until done               # wait for done (not proof the task succeeded)
 #   agent --close alice                      # close the exact live name's pane
 #   agent --close alice --herdr-session default
 #                                            # close in an explicit session
@@ -41,7 +41,6 @@ import os
 from pathlib import Path
 import re
 import signal
-import subprocess
 import sys
 import time
 
@@ -50,13 +49,11 @@ from herdr_launch import (
     HerdrError,
     apply_herdr_app_layout,
     close_core_terminal,
-    detect_runtime,
     herdr_app,
     herdr_app_focused_terminal,
     herdr_app_index,
-    herdr_client,
     herdr_core_client,
-    placed_pane,
+    herdr_core_socket_path,
     resolve_core_placement,
 )
 
@@ -253,8 +250,7 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
                 parser.error(str(error))
         if args.herdr_session is not None and not args.herdr_session.strip():
             parser.error("Herdr session must not be blank")
-        args.runtime = detect_runtime(args.herdr_session)
-        if args.runtime is None:
+        if herdr_core_socket_path(args.herdr_session) is None:
             parser.error("--wait-any requires running inside Herdr or --herdr-session")
         return args, native
 
@@ -280,8 +276,7 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
             parser.error(f"NAME must match {LIVE_NAME.pattern}")
         if args.herdr_session is not None and not args.herdr_session.strip():
             parser.error("Herdr session must not be blank")
-        args.runtime = detect_runtime(args.herdr_session)
-        if args.runtime is None:
+        if herdr_core_socket_path(args.herdr_session) is None:
             parser.error(f"{operation} requires running inside Herdr or --herdr-session")
         return args, native
 
@@ -305,7 +300,6 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
     if not args.name.strip():
         parser.error("NAME must not be blank")
     args.herdr = any(value is not None for value in (args.workspace, args.tab, args.split))
-    args.runtime = None
     if not args.herdr:
         if args.focus or args.close_on_done or any(value is not None for value in
                              (args.herdr_name, args.herdr_session, args.pane_title, args.startup_timeout,
@@ -328,19 +322,12 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
         parser.error("--pane-title cannot be --clear; Herdr reads it as a flag")
     if args.herdr_name is not None and not LIVE_NAME.fullmatch(args.herdr_name):
         parser.error(f"--herdr-name must match {LIVE_NAME.pattern}")
-    args.runtime = detect_runtime(args.herdr_session)
-    if args.runtime is None:
+    if herdr_core_socket_path(args.herdr_session) is None:
         parser.error("Herdr placement requires running inside Herdr or --herdr-session")
-    if args.runtime == "herdr":
-        if args.split and not os.environ.get("HERDR_PANE_ID"):
-            parser.error("--split requires the calling HERDR_PANE_ID")
-        if args.workspace is None and not args.split and not os.environ.get("HERDR_WORKSPACE_ID"):
-            parser.error("--tab requires the calling HERDR_WORKSPACE_ID or --workspace")
-    else:
-        if args.split and not os.environ.get("HC_TERMINAL_ID"):
-            parser.error("--split requires the calling HC_TERMINAL_ID")
-        if args.workspace is None and not args.split and not os.environ.get("HC_TERMINAL_ID"):
-            parser.error("--tab requires the calling HC_TERMINAL_ID or --workspace")
+    if args.split and not os.environ.get("HC_TERMINAL_ID"):
+        parser.error("--split requires the calling HC_TERMINAL_ID")
+    if args.workspace is None and not args.split and not os.environ.get("HC_TERMINAL_ID"):
+        parser.error("--tab requires the calling HC_TERMINAL_ID or --workspace")
     if not args.split:
         args.tab = args.tab or args.name
     return args, native
@@ -384,21 +371,18 @@ def preview(args: argparse.Namespace, native: list[str], variables: dict[str, st
     placement = None
     if args.herdr:
         placement = {
-            "runtime": args.runtime,
+            "runtime": "herdr-core",
             "session": args.herdr_session or "inherited",
             "name": args.herdr_name or live_name(args.name),
             "on_name_collision": ("replace in selected tab; fail elsewhere" if args.reuse_pane else
                                   "fail" if args.herdr_name else "add numeric suffix"),
             "workspace_label": args.workspace,
-            "caller_workspace_id": (os.environ.get("HERDR_WORKSPACE_ID") if args.runtime == "herdr"
-                                    else None) if args.workspace is None else None,
-            "caller_terminal_id": os.environ.get("HC_TERMINAL_ID") if args.runtime == "herdr-core" else None,
+            "caller_terminal_id": os.environ.get("HC_TERMINAL_ID"),
             "tab_title": args.tab,
             "reuse_tab": args.reuse_tab,
             "reuse_pane": args.reuse_pane,
             "split": args.split,
-            "caller_pane_id": (os.environ.get("HERDR_PANE_ID") if args.runtime == "herdr"
-                               else os.environ.get("HC_TERMINAL_ID")) if args.split else None,
+            "caller_pane_id": os.environ.get("HC_TERMINAL_ID") if args.split else None,
             "pane_title": args.pane_title,
             "focus": args.focus,
             "startup_timeout_seconds": args.startup_timeout or DEFAULT_STARTUP_TIMEOUT,
@@ -420,182 +404,19 @@ def close_agent(args: argparse.Namespace) -> None:
     if args.dry_run:
         print(json.dumps({"dry_run": True, "close": args.name, "session": args.herdr_session or "inherited"}))
         return
-    if args.runtime == "herdr-core":
-        core = herdr_core_client(args)
-        terminals = core("terminal.list", {"all": False}).get("terminals") or []
-        matches = [t for t in terminals
-                   if isinstance(t, dict) and t.get("state") == "live"
-                   and (t.get("name") == args.name or t.get("address") == args.name)]
-        if not matches:
-            print(json.dumps({"result": {"name": args.name, "closed": False, "reason": "not_found"}}))
-            return
-        if len(matches) > 1:
-            raise ValueError("Multiple agents have that live name; refusing to close")
-        addr = matches[0]["address"]
-        close_core_terminal(core, addr)
-        print(json.dumps({"result": {"name": args.name, "pane_id": addr, "terminal_id": addr, "closed": True}}))
-        return
-    h = herdr_client(args)
-    matches = [agent for agent in h("agent", "list")["result"]["agents"] if agent.get("name") == args.name]
+    core = herdr_core_client(args)
+    terminals = core("terminal.list", {"all": False}).get("terminals") or []
+    matches = [t for t in terminals
+               if isinstance(t, dict) and t.get("state") == "live"
+               and (t.get("name") == args.name or t.get("address") == args.name)]
     if not matches:
         print(json.dumps({"result": {"name": args.name, "closed": False, "reason": "not_found"}}))
         return
     if len(matches) > 1:
         raise ValueError("Multiple agents have that live name; refusing to close")
-    print(json.dumps(h("pane", "close", matches[0]["pane_id"])))
-
-
-def process_identity(pid: int) -> tuple[int, str] | None:
-    """Pin process birth as well as PID; stopped processes are still alive."""
-    result = subprocess.run(["ps", "-p", str(pid), "-o", "ppid=", "-o", "lstart=", "-o", "stat="],
-                            capture_output=True, text=True)
-    if result.returncode == 1 and not result.stdout.strip() and not result.stderr.strip():
-        return None
-    if result.returncode:
-        raise RuntimeError("Cannot inspect launched agent process; wait cancelled")
-    fields = result.stdout.strip().rsplit(None, 1)
-    if len(fields) != 2:
-        raise ValueError("Invalid agent process information; wait cancelled")
-    parent, birth = fields[0].split(None, 1)
-    return None if fields[1].startswith("Z") else (int(parent), birth)
-
-
-def watch_agent(h, pane: str, name: str, started: dict, *, wait: bool, close: bool, retention: int = 0) -> None:
-    """Process waiting and optional, conservative turn cleanup are separate policies."""
-    pid = birth = None
-    if wait:
-        info = h("pane", "process-info", "--pane", pane)["result"]["process_info"]
-        pid = info["foreground_process_group_id"]
-        if (not isinstance(pid, int) or pid <= 0 or pid == info["shell_pid"]
-                or not any(item.get("pid") == pid for item in info["foreground_processes"])):
-            raise ValueError("Cannot establish launched agent process; wait cancelled")
-        # A pager/tool can own the foreground group. Follow ancestry to the
-        # original shell child rather than mistaking that tool's exit for the agent's.
-        seen = set()
-        while pid not in seen:
-            seen.add(pid)
-            process = process_identity(pid)
-            if process is None:
-                raise ValueError("Agent exited during process identification; exit status unavailable")
-            parent, birth = process
-            if parent == info["shell_pid"]:
-                break
-            if parent <= 1 or parent == pid:
-                raise ValueError("Cannot establish agent ancestry; wait cancelled")
-            pid = parent
-        else:
-            raise ValueError("Invalid agent process ancestry; wait cancelled")
-        command = subprocess.run(["ps", "-p", str(pid), "-o", "args="], capture_output=True, text=True)
-        if (command.returncode or not command.stdout.split()
-                or Path(command.stdout.split()[0]).name != started.get("agent")):
-            raise ValueError("Foreground process is not the launched agent; wait cancelled")
-        checked = h("agent", "get", pane)["result"]["agent"]
-        if any(checked.get(key) != started.get(key) for key in
-               ("terminal_id", "name", "agent", "agent_session")):
-            raise ValueError("Agent changed during process identification; wait cancelled")
-    identity_keys = ("pane_id", "terminal_id", "name", "agent", "agent_session")
-    identity = {key: started.get(key) for key in identity_keys}
-    if close and (identity["pane_id"] != pane or identity["name"] != name or not all(identity.values())):
-        if not wait:
-            raise ValueError("Cannot establish launched agent identity; wait cancelled")
-        close = False
-        print("agent: auto-close cancelled (incomplete identity); still waiting for process exit", file=sys.stderr)
-    interval = poll_interval()
-    working = False
-    blocked = False
-    deadline = None
-    current = started
-    while True:
-        if wait:
-            process = process_identity(pid)
-            if process is None or process[1] != birth:
-                print(json.dumps({"result": {"pane_id": pane, "name": name, "exited": True,
-                                             "exit_code": None}}), flush=True)
-                return
-        if not close:
-            time.sleep(interval)
-            continue
-        completed = deadline is not None
-        try:
-            if current is None:
-                current = h("agent", "get", pane)["result"]["agent"]
-            if any(current.get(key) != value for key, value in identity.items()):
-                raise ValueError("Agent identity changed; wait cancelled")
-            if not isinstance(current.get("state_change_seq"), int):
-                raise ValueError("Agent state sequence is unavailable; wait cancelled")
-            status = current.get("agent_status")
-            if completed and status not in ("done", "idle") and current.get("focused"):
-                # The user continued the finished turn; the pass succeeded and the pane is theirs now.
-                print(json.dumps({"result": {"pane_id": pane, "name": name, "closed": False,
-                                             "reason": "taken_over"}}), flush=True)
-                if wait:
-                    close = False
-                    continue
-                return
-            if status not in ("idle", "working", "done", "blocked"):
-                raise ValueError("Agent state is unknown; wait cancelled")
-            if status == "blocked" and not blocked:
-                # The agent waits on the user; report it and keep watching for the answered turn to finish.
-                print(json.dumps({"result": {"pane_id": pane, "name": name, "blocked": True}}), flush=True)
-            blocked = status == "blocked"
-            if status in ("working", "blocked"):
-                working = True
-                deadline = None
-                completed = False
-            elif status in ("done", "idle") and working:
-                completed = True
-                # Re-read before accepting completion or closing. Pane IDs are never reused.
-                checked = h("agent", "get", pane)["result"]["agent"]
-                if (any(checked.get(key) != value for key, value in identity.items())
-                        or checked.get("agent_status") != status
-                        or checked.get("state_change_seq") != current.get("state_change_seq")):
-                    raise ValueError("Agent changed before completion; wait cancelled")
-                if deadline is None:
-                    deadline = time.monotonic() + retention
-                if time.monotonic() < deadline:
-                    time.sleep(min(interval, max(0.01, deadline - time.monotonic())))
-                    current = None
-                    continue
-                # The user is looking at it; leave closing to them.
-                print(json.dumps({"result": {"pane_id": pane, "name": name, "closed": False, "reason": "focused"}}
-                                 if checked.get("focused") else h("pane", "close", pane)), flush=True)
-                if wait:
-                    close = False
-                    continue
-                return
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
-            if completed and isinstance(error, HerdrError) and error.code in ("agent_not_found", "pane_not_found"):
-                # Manual closure can race the completion recheck or our pane close.
-                if not wait:
-                    print(json.dumps({"result": {"pane_id": pane, "name": name,
-                                                 "closed": True, "reason": "already_closed"}}), flush=True)
-                    return
-            if not wait:
-                raise
-            # A failed closing policy must not abandon an independent lifetime wait.
-            close = False
-            process = process_identity(pid)
-            if process is not None and process[1] == birth:
-                print(f"agent: auto-close cancelled ({error}); still waiting for process exit", file=sys.stderr)
-            continue  # Natural exit can also race any lifecycle query or close.
-        time.sleep(interval)
-        current = None
-
-
-def stop_agent(h, pane: str, started: dict) -> bool:
-    """Close the pane only while it still hosts the exact launched agent."""
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # A repeated SIGTERM must not abandon the close.
-    keys = ("pane_id", "terminal_id", "name", "agent", "agent_session")
-    try:
-        current = h("agent", "get", pane)["result"]["agent"]
-        if started.get("pane_id") != pane or any(not started.get(key) or current.get(key) != started.get(key)
-                                                  for key in keys):
-            raise ValueError("agent identity changed")
-        print(json.dumps(h("pane", "close", pane)), flush=True)
-        return True
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
-        print(f"agent: stop not applied ({error})", file=sys.stderr)
-        return False
+    addr = matches[0]["address"]
+    close_core_terminal(core, addr)
+    print(json.dumps({"result": {"name": args.name, "pane_id": addr, "terminal_id": addr, "closed": True}}))
 
 
 def stop_core_agent(core, address: str) -> bool:
@@ -810,54 +631,6 @@ def launch_herdr_core(args: argparse.Namespace, native: list[str], variables: di
         raise SystemExit(143)
 
 
-def launch_herdr(args: argparse.Namespace, native: list[str], variables: dict[str, str]) -> None:
-    h = herdr_client(args)
-    # Resolve the live name before making layout. Herdr also enforces uniqueness at start.
-    agents = h("agent", "list")["result"]["agents"]
-    taken = {agent.get("name") for agent in agents}
-    if args.herdr_name is not None:
-        if args.herdr_name in taken and not args.reuse_pane:
-            raise ValueError(f"Herdr agent {args.herdr_name!r} already exists; omit --herdr-name or choose another")
-        name = args.herdr_name
-    else:
-        name = live_name(args.name) if args.reuse_pane else unique_name(live_name(args.name), taken)
-
-    old = [agent for agent in agents if agent.get("name") == name] if args.reuse_pane else []
-    if len(old) > 1:
-        raise ValueError("Multiple agents have that live name; refusing to replace")
-    replacement = old[0]["pane_id"] if old else None
-    stopped = False
-    with placed_pane(h, args, variables, replacement=replacement) as pane:
-        timeout = ["--timeout", str(args.startup_timeout * 1000)] if args.startup_timeout else []
-        # Herdr rejects a new pane whose shell is still starting instead of waiting for its prompt.
-        deadline = time.monotonic() + (args.startup_timeout or DEFAULT_STARTUP_TIMEOUT)
-        while True:
-            try:
-                result = h("agent", "start", name, "--kind", args.kind, "--pane", pane, *timeout, "--", *native)
-                break
-            except HerdrError as error:
-                if error.code != "agent_pane_busy" or time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.25)
-        print(json.dumps(result), flush=True)
-        started = result["result"]["agent"]
-        if args.prompt is not None:
-            # Waiting for the turn to start lets close-on-done see working even when the turn is brief.
-            started = h("agent", "prompt", pane, args.prompt, "--wait",
-                        "--until", "working", "--until", "blocked")["result"]["agent"]
-        if args.wait or args.close_on_done:
-            try:
-                watch_agent(h, pane, name, started, wait=args.wait, close=args.close_on_done,
-                            retention=args.retain_for)
-            except SystemExit as stop:
-                # A supervisor's SIGTERM stops the work it waits on; Ctrl-C only detaches.
-                if not (args.wait and stop.code == 143 and stop_agent(h, pane, result["result"]["agent"])):
-                    raise
-                stopped = True
-    if stopped:
-        raise SystemExit(143)
-
-
 def preset_arguments(name: str) -> list[str]:
     launchers: dict[str, dict[str, object]] = json.loads(PI_LAUNCHERS_PATH.read_text(encoding="utf-8"))
     if name not in launchers:
@@ -874,23 +647,14 @@ def preset_arguments(name: str) -> list[str]:
 
 
 def detect_caller_kind(args: argparse.Namespace, *, query_herdr: bool) -> str:
-    if query_herdr and args.herdr_session is None:
-        if os.environ.get("HERDR_ENV") == "1" and os.environ.get("HERDR_PANE_ID"):
-            try:
-                pane = herdr_client(args)("pane", "current", "--current")["result"]["pane"]
-                detected = pane.get("agent")
-                if detected in KINDS:
-                    return detected
-            except (HerdrError, KeyError, TypeError, ValueError):
-                pass
-        elif os.environ.get("HC_TERMINAL_ID"):
-            try:
-                term = herdr_core_client(args)("terminal.get", {"terminal": os.environ["HC_TERMINAL_ID"]})
-                detected = infer_core_agent_kind(term)
-                if detected in KINDS:
-                    return detected
-            except (HerdrError, KeyError, TypeError, ValueError):
-                pass
+    if query_herdr and args.herdr_session is None and os.environ.get("HC_TERMINAL_ID"):
+        try:
+            term = herdr_core_client(args)("terminal.get", {"terminal": os.environ["HC_TERMINAL_ID"]})
+            detected = infer_core_agent_kind(term)
+            if detected in KINDS:
+                return detected
+        except (HerdrError, KeyError, TypeError, ValueError):
+            pass
     if os.environ.get("PI_SESSION_ID") or os.environ.get("PI_CODING_AGENT") == "true":
         return "pi"
     if (os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDE_SESSION_ID")
@@ -933,16 +697,15 @@ def wait_any(args: argparse.Namespace) -> int:
             "session": args.herdr_session or "inherited",
         }))
         return 0
-    core = herdr_core_client(args) if args.runtime == "herdr-core" else None
-    h = herdr_client(args) if args.runtime == "herdr" else None
+    core = herdr_core_client(args)
     targets = set(args.until)
     interval = poll_interval()
     deadline = None if args.timeout is None else time.monotonic() + args.timeout
     while True:
-        live_agents = list_core_agents(core) if core is not None else h("agent", "list")["result"]["agents"]
+        live_agents = list_core_agents(core)
         by_name: dict[str, dict] = {}
         for item in live_agents:
-            for key in (item.get("name"), item.get("terminal_id") if core is not None else None):
+            for key in (item.get("name"), item.get("terminal_id")):
                 if key in args.names:
                     if key in by_name and by_name[key] is not item:
                         raise ValueError(f"Multiple agents have live name {key!r}; refusing to guess")
@@ -988,7 +751,7 @@ def main() -> int:
         if args.status:
             if args.dry_run:
                 print(json.dumps({"dry_run": True, "status": args.name, "session": args.herdr_session or "inherited"}))
-            elif args.runtime == "herdr-core":
+            else:
                 core = herdr_core_client(args)
                 term = core("terminal.get", {"terminal": args.name})
                 if term.get("state") != "live":
@@ -998,16 +761,12 @@ def main() -> int:
                 focused = herdr_app_focused_terminal(app_ls)
                 print(json.dumps({"result": {"agent": normalize_core_agent(
                     term, focused_terminal=focused, locations=locations)}}))
-            else:
-                print(json.dumps(herdr_client(args)("agent", "get", args.name)))
             return 0
         if args.list:
             if args.dry_run:
                 print(json.dumps({"dry_run": True, "list": True, "session": args.herdr_session or "inherited"}))
-            elif args.runtime == "herdr-core":
-                print(json.dumps({"result": {"agents": list_core_agents(herdr_core_client(args))}}))
             else:
-                print(json.dumps(herdr_client(args)("agent", "list")))
+                print(json.dumps({"result": {"agents": list_core_agents(herdr_core_client(args))}}))
             return 0
         if args.close:
             close_agent(args)
@@ -1021,7 +780,7 @@ def main() -> int:
         variables = child_variables(args.env, args.name)
         if args.preset is not None:
             native = [*preset_arguments(args.preset), *native]
-        if args.kind == "codex" and args.runtime == "herdr-core" and "--no-daemon" not in native:
+        if args.kind == "codex" and args.herdr and "--no-daemon" not in native:
             native = ["--no-daemon", *native]
         if args.kind != "codex":  # Codex has no native --name; it gets AGENT_NAME only
             native = ["--name", args.name, *native]
@@ -1030,10 +789,7 @@ def main() -> int:
         elif args.herdr:
             if args.wait or args.close_on_done:
                 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-            if args.runtime == "herdr-core":
-                launch_herdr_core(args, native, variables)
-            else:
-                launch_herdr(args, native, variables)
+            launch_herdr_core(args, native, variables)
         else:
             os.chdir(args.cwd)
             try:
