@@ -2,7 +2,7 @@
   "copy_on_select": true,
   "font": "Ioskeley Mono Term",
   "font_ligatures": false,
-  "font_size": 16,
+  "font_size": 12.8,
   "font_weight": 400,
   "layouts": {
     "custom": {
@@ -22,5 +22,6 @@
   "terminal_rtl": false,
   "terminal_scroll_speed": 1,
   "theme": "kaile",
-  "zoom": 1
+  "zoom": 1.25,
+  "ui_font": "Ioskeley Mono Term"
 }
