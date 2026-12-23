@@ -6,7 +6,7 @@
   "tui.input.newLine": ["shift+enter", "ctrl+j", "alt+enter"],
   "app.message.followUp": "ctrl+q",
   "app.model.select": "alt+p",
-  "app.session.new": ["ctrl+shift+l", "ctrl+alt+l"],
+  "app.session.new": "ctrl+shift+l",
   "app.session.rename": "alt+r",
   "app.model.cycleForward": [],
   "app.tree.filter.labeledOnly": "ctrl+shift+l"
