@@ -88,5 +88,17 @@
     "cmd-left": "send:\u0001",
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015"
+  },
+  "mod:minimal-tabs": {
+    "ctrl-1": "minimal-tabs.ctrl-1",
+    "ctrl-2": "minimal-tabs.ctrl-2",
+    "ctrl-3": "minimal-tabs.ctrl-3",
+    "ctrl-4": "minimal-tabs.ctrl-4",
+    "ctrl-5": "minimal-tabs.ctrl-5",
+    "ctrl-6": "minimal-tabs.ctrl-6",
+    "ctrl-7": "minimal-tabs.ctrl-7",
+    "ctrl-8": "minimal-tabs.ctrl-8",
+    "ctrl-9": "minimal-tabs.ctrl-9",
+    "ctrl-0": "minimal-tabs.ctrl-0"
   }
 }

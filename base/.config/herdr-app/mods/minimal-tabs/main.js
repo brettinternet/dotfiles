@@ -96,6 +96,16 @@ const PREFIX_ACTIONS = {
   "shift-]": ["space.next"],
   "ctrl-p": ["pane-actions.prev-machine"],
   "ctrl-n": ["pane-actions.next-machine"],
+  "ctrl-1": ["pane-actions.select-machine-1"],
+  "ctrl-2": ["pane-actions.select-machine-2"],
+  "ctrl-3": ["pane-actions.select-machine-3"],
+  "ctrl-4": ["pane-actions.select-machine-4"],
+  "ctrl-5": ["pane-actions.select-machine-5"],
+  "ctrl-6": ["pane-actions.select-machine-6"],
+  "ctrl-7": ["pane-actions.select-machine-7"],
+  "ctrl-8": ["pane-actions.select-machine-8"],
+  "ctrl-9": ["pane-actions.select-machine-9"],
+  "ctrl-0": ["pane-actions.focus-last-machine"],
   "shift-1": ["space.select", { index: 1 }],
   "shift-2": ["space.select", { index: 2 }],
   "shift-3": ["space.select", { index: 3 }],
@@ -136,13 +146,18 @@ const PREFIX_ACTIONS = {
 function formatKeystroke(e) {
   const raw = (e.key ?? "").toLowerCase();
   if (!raw || MODIFIER_KEYS.has(raw)) return null;
-  const key = raw === " " ? "space" : (UNSHIFT[raw] ?? raw);
+  const normalized =
+    raw === " "
+      ? "space"
+      : raw === "backquote" || raw === "grave"
+        ? "`"
+        : (UNSHIFT[raw] ?? raw);
   const parts = [];
   if (e.modifiers?.control) parts.push("ctrl");
   if (e.modifiers?.alt) parts.push("alt");
   if (e.modifiers?.shift || raw in UNSHIFT) parts.push("shift");
   if (e.modifiers?.platform) parts.push("cmd");
-  parts.push(key);
+  parts.push(normalized);
   return parts.join("-");
 }
 
@@ -209,6 +224,10 @@ export default class MinimalTabs extends View {
             } else {
               this.enterPrefix(cx);
             }
+          } else if (this.prefixActive && command in PREFIX_ACTIONS) {
+            this.runPrefixAction(command, cx);
+          } else if (/^ctrl-[1-9]$/.test(command)) {
+            run("space.select", { index: Number(command.slice(5)) });
           }
         }
       });
@@ -245,6 +264,20 @@ export default class MinimalTabs extends View {
     cx.notify();
   }
 
+  runPrefixAction(stroke, cx) {
+    const action = PREFIX_ACTIONS[stroke];
+    const target = this.returnTerminal;
+    this.exitPrefix(cx, true);
+    if (action) {
+      const [cmd, args] = action;
+      const merged =
+        cmd === "terminal.send_key" && target
+          ? { ...(args ?? {}), terminal: target }
+          : (args ?? {});
+      run(cmd, merged);
+    }
+  }
+
   handlePrefixKey(e, cx) {
     if (!this.prefixActive) return;
     const stroke = formatKeystroke(e);
@@ -263,17 +296,7 @@ export default class MinimalTabs extends View {
       });
       return;
     }
-    const action = PREFIX_ACTIONS[stroke];
-    const target = this.returnTerminal;
-    this.exitPrefix(cx, true);
-    if (action) {
-      const [cmd, args] = action;
-      const merged =
-        cmd === "terminal.send_key" && target
-          ? { ...(args ?? {}), terminal: target }
-          : (args ?? {});
-      run(cmd, merged);
-    }
+    this.runPrefixAction(stroke, cx);
   }
 
   render() {

@@ -71,6 +71,23 @@ export default class PaneActions extends View {
     run("pane.swap", { pane: created.pane, target: pending.origin });
   }
 
+  machineGroups() {
+    const list = spaces();
+    const groups = [];
+    const byMachine = new Map();
+    for (const s of list) {
+      const key = s.machine ?? "";
+      let group = byMachine.get(key);
+      if (!group) {
+        group = { key, spaces: [] };
+        byMachine.set(key, group);
+        groups.push(group);
+      }
+      group.spaces.push(s);
+    }
+    return { list, groups };
+  }
+
   async handleCommand(command, cx) {
     switch (command) {
       case "toggle-fullscreen": {
@@ -85,25 +102,18 @@ export default class PaneActions extends View {
         break;
       }
       case "focus-last-space": {
-        const list = spaces();
-        const last = list[list.length - 1];
+        const { list, groups } = this.machineGroups();
+        const active = list.find((s) => s.active);
+        const currentKey = active ? (active.machine ?? "") : null;
+        const group =
+          groups.find((g) => g.key === currentKey) ?? groups[groups.length - 1];
+        const last = group?.spaces[group.spaces.length - 1];
         if (last) run("space.select", { id: last.id });
         break;
       }
       case "next-machine":
       case "prev-machine": {
-        const list = spaces();
-        const groups = [];
-        const byMachine = new Map();
-        for (const s of list) {
-          const key = s.machine ?? "";
-          let group = byMachine.get(key);
-          if (!group) {
-            group = { key, first: s };
-            byMachine.set(key, group);
-            groups.push(group);
-          }
-        }
+        const { list, groups } = this.machineGroups();
         if (groups.length < 2) break;
         const active = list.find((s) => s.active);
         const currentKey = active ? (active.machine ?? "") : null;
@@ -115,7 +125,13 @@ export default class PaneActions extends View {
               ? 0
               : groups.length - 1
             : (currentIdx + step + groups.length) % groups.length;
-        run("space.select", { id: groups[targetIdx].first.id });
+        run("space.select", { id: groups[targetIdx].spaces[0].id });
+        break;
+      }
+      case "focus-last-machine": {
+        const { groups } = this.machineGroups();
+        const last = groups[groups.length - 1]?.spaces[0];
+        if (last) run("space.select", { id: last.id });
         break;
       }
       case "close-pane": {
@@ -140,14 +156,27 @@ export default class PaneActions extends View {
         break;
       }
       case "last-pane": {
+        this.trackFocus();
         const f = focused();
-        if (!f?.tab) break;
-        const entry = this.tabFocus.get(f.tab);
-        const target = entry?.previous;
-        if (!target || target === f.pane) break;
-        if (panes().some((p) => p.pane === target && p.tab === f.tab)) {
-          run("pane.focus", { pane: target });
+        const active = spaces().find((s) => s.active);
+        const tabId =
+          f?.tab ??
+          (active?.tabs ?? []).find((t) => !t.settled && t.active)?.id;
+        if (!tabId) break;
+        const tabPanes = panes().filter((p) => p.tab === tabId);
+        if (tabPanes.length < 2) break;
+        const entry = this.tabFocus.get(tabId);
+        const currentPane =
+          f?.pane ?? tabPanes.find((p) => p.focused)?.pane ?? entry?.current;
+        let target = entry?.previous;
+        if (
+          !target ||
+          target === currentPane ||
+          !tabPanes.some((p) => p.pane === target)
+        ) {
+          target = tabPanes.find((p) => p.pane !== currentPane)?.pane ?? null;
         }
+        if (target) run("pane.focus", { pane: target });
         break;
       }
       case "split-before-down":
@@ -169,6 +198,14 @@ export default class PaneActions extends View {
         break;
       }
       default: {
+        const machineMatch = /^select-machine-(\d+)$/.exec(command);
+        if (machineMatch) {
+          const idx = Number(machineMatch[1]) - 1;
+          const { groups } = this.machineGroups();
+          const target = groups[idx]?.spaces[0];
+          if (target) run("space.select", { id: target.id });
+          break;
+        }
         const spec = POPUPS[command];
         if (spec) await this.openPopup(spec);
         break;
