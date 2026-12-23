@@ -1,0 +1,20 @@
+{
+  "title": "Go to…",
+  "place": "none",
+  "overlay": {
+    "kind": "popup",
+    "at": "top",
+    "offset": 40,
+    "width": 720,
+    "height": 0.8
+  },
+  "palette": [
+    {
+      "title": "Go to tab, space or machine",
+      "command": "mod.open",
+      "args": { "name": "space-picker" },
+      "group": "Spaces",
+      "words": "picker switch jump tab space machine remote"
+    }
+  ]
+}
