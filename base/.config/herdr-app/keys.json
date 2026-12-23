@@ -26,7 +26,7 @@
     "cmd-,": "app.settings",
     "cmd-d": "pane.split:right",
     "cmd-shift-d": "pane.split:down",
-    "cmd-shift-w": "pane.close",
+    "cmd-shift-w": "pane-actions.close-pane",
     "cmd-shift-enter": "pane.zoom",
     "cmd-alt-left": "pane.go:left",
     "cmd-alt-right": "pane.go:right",
@@ -85,7 +85,7 @@
     "ctrl-a p": "tab.prev",
     "ctrl-a n": "tab.next",
     "ctrl-a ctrl-p": "pane-actions.last-pane",
-    "ctrl-a shift-x": "pane.close",
+    "ctrl-a shift-x": "pane-actions.close-pane",
     "ctrl-a shift-d": {
       "command": "tab.close",
       "args": {

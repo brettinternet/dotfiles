@@ -15,6 +15,12 @@
       "words": "space workspace last end 0"
     },
     {
+      "title": "Close pane",
+      "command": "pane-actions.close-pane",
+      "group": "Panes",
+      "words": "pane close kill workspace confirm"
+    },
+    {
       "title": "Focus last pane",
       "command": "pane-actions.last-pane",
       "group": "Panes",
