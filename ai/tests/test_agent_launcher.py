@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import signal
+import socket
+import threading
 from pathlib import Path
 import subprocess
 import sys
@@ -119,8 +121,9 @@ class AgentLauncherTests(unittest.TestCase):
         self.project = self.root / "project with spaces"
         self.project.mkdir()
         self.environment = {key: value for key, value in os.environ.items()
-                            if not key.startswith("HERDR_")}
+                            if not key.startswith(("HERDR_", "HC_"))}
         self.environment.update(PATH=f"{self.root}:{os.environ['PATH']}",
+                                XDG_STATE_HOME=str(self.root / "state"),
                                 CALLS=str(self.calls), STATE=str(self.state),
                                 AGENT_POLL_INTERVAL="0.02")
         for name in ("herdr", "pi", "claude", "codex"):
@@ -842,7 +845,7 @@ class AgentLauncherTests(unittest.TestCase):
         dry = json.loads(self.run_agent("--wait-any", "bl-1", "bl-2", "bl-1", "--timeout", "4m", "--dry-run").stdout)
         self.assertEqual(["bl-1", "bl-2"], dry["wait_any"])
         self.assertEqual(240, dry["timeout_seconds"])
-        self.assertEqual(["blocked", "done", "idle", "unknown"], dry["until"])
+        self.assertEqual(["blocked", "done", "idle", "error", "unknown"], dry["until"])
         self.assertEqual([], self.commands())
 
         # Wakes on the first poll where any watched agent hits blocked/done or disappears.
@@ -908,6 +911,290 @@ class AgentLauncherTests(unittest.TestCase):
         ):
             with self.subTest(bad=bad):
                 self.run_agent(*bad, code=2)
+
+
+class FakeHerdrCoreServer:
+    """Minimal AF_UNIX JSON-RPC 2.0 server exercising agent's real socket transport."""
+
+    def __init__(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="hc-", dir="/tmp")
+        self.socket_path = Path(self.tmp.name) / "core.sock"
+        self.calls: list[tuple[str, dict]] = []
+        self.terminals: dict[str, dict] = {}
+        self.get_sequences: dict[str, list[dict]] = {}
+        self.list_sequences: list[list[dict]] = []
+        self.wait_response: dict = {"ended": True, "reason": "status", "status": "idle", "turn": 0, "children": []}
+        self.send_response: dict = {"started": True, "status": "idle", "turn": 0}
+        self.next_id = 1
+        self._stop = threading.Event()
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.bind(str(self.socket_path))
+        self._sock.listen(16)
+        self._sock.settimeout(0.05)
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=2)
+        self._sock.close()
+        self.tmp.cleanup()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                buf = b""
+                while b"\n" not in buf:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                if not buf:
+                    continue
+                req = json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
+                reply = self._handle(req)
+                conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+
+    def _error(self, req_id: str, kind: str, message: str) -> dict:
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "data": {"kind": kind}, "message": message}}
+
+    def _handle(self, req: dict) -> dict:
+        req_id = req["id"]
+        method = req["method"]
+        params = req.get("params") or {}
+        self.calls.append((method, params))
+        if method == "terminal.list":
+            if self.list_sequences:
+                items = self.list_sequences.pop(0) if len(self.list_sequences) > 1 else self.list_sequences[0]
+            else:
+                items = [t for t in self.terminals.values() if params.get("all") or t.get("state") == "live"]
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"terminals": items, "hidden_finished": 0, "machines": []}}
+        if method == "terminal.get":
+            target = params["terminal"]
+            if target in self.get_sequences and self.get_sequences[target]:
+                seq = self.get_sequences[target]
+                snap = seq.pop(0) if len(seq) > 1 else seq[0]
+                if snap.get("error_kind"):
+                    return self._error(req_id, snap["error_kind"], "simulated error")
+                return {"jsonrpc": "2.0", "id": req_id, "result": snap}
+            match = self.terminals.get(target) or next(
+                (t for t in self.terminals.values() if t.get("name") == target and t.get("state") == "live"), None
+            )
+            if match is None:
+                return self._error(req_id, "not_found", f"no terminal {target!r}")
+            return {"jsonrpc": "2.0", "id": req_id, "result": match}
+        if method == "terminal.run":
+            addr = f"t{self.next_id}"
+            self.next_id += 1
+            term = {
+                "address": addr,
+                "name": params.get("name"),
+                "argv": params.get("argv", []),
+                "cwd": params.get("cwd", ""),
+                "labels": dict(params.get("labels") or {}),
+                "state": "live",
+                "status": {"app": Path(params["argv"][0]).name, "state": "idle"},
+                "turn": 0,
+                "status_ms": 1000,
+                "pid": 12345,
+                "title": "",
+            }
+            self.terminals[addr] = term
+            return {"jsonrpc": "2.0", "id": req_id, "result": term}
+        if method == "terminal.wait":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {**self.wait_response, "terminal": params["terminal"]}}
+        if method == "terminal.send":
+            term = self.terminals.get(params["terminal"])
+            if term is not None:
+                term["status"] = {**(term.get("status") or {}), "state": "working"}
+            return {"jsonrpc": "2.0", "id": req_id, "result": self.send_response}
+        if method == "terminal.kill":
+            term = self.terminals.get(params["terminal"])
+            if term is None:
+                return self._error(req_id, "not_found", "not found")
+            term["state"] = "finished"
+            term["exit_code"] = 0
+            return {"jsonrpc": "2.0", "id": req_id, "result": term}
+        if method == "terminal.rm":
+            if params["terminal"] not in self.terminals:
+                return self._error(req_id, "not_found", "not found")
+            del self.terminals[params["terminal"]]
+            return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+        return self._error(req_id, "unknown_method", method)
+
+
+FAKE_HERDR_APP = '''import json, os, pathlib, sys
+args = sys.argv[1:]
+with open(os.environ["APP_CALLS"], "a") as log:
+    log.write(json.dumps(args) + "\\n")
+state = json.loads(pathlib.Path(os.environ["APP_STATE"]).read_text())
+if args == ["ls"]:
+    print(json.dumps(state.get("ls", {"spaces": []})))
+elif args == ["status"]:
+    print(json.dumps(state.get("status", {})))
+elif args[:1] == ["do"]:
+    print(json.dumps({"ok": True}))
+else:
+    sys.exit(1)
+'''
+
+
+class HerdrCoreLauncherTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.project = self.root / "repo"
+        self.project.mkdir()
+        self.server = FakeHerdrCoreServer()
+        self.addCleanup(self.server.close)
+        self.app_calls = self.root / "app-calls.jsonl"
+        self.app_state = self.root / "app-state.json"
+        self.app_state.write_text(json.dumps({
+            "ls": {
+                "spaces": [{
+                    "id": "sp1",
+                    "name": "repo",
+                    "folder": str(self.project),
+                    "tabs": [
+                        {
+                            "id": "tb1",
+                            "name": "main",
+                            "terminals": [{"terminal": "t0", "pane": "p0"}],
+                        },
+                        {
+                            "id": "tb2",
+                            "name": "adopt",
+                            "terminals": [{"terminal": "t1", "pane": "p1"}],
+                        },
+                    ],
+                }],
+            },
+            "status": {"space": "sp1", "tab": "tb1", "focused_pane": "p0", "agent": "t0"},
+        }))
+        fake_app = self.root / "herdr-app"
+        fake_app.write_text(f"#!{sys.executable}\n{FAKE_HERDR_APP}")
+        fake_app.chmod(0o755)
+        self.server.terminals["t0"] = {
+            "address": "t0",
+            "name": None,
+            "argv": ["pi"],
+            "cwd": str(self.project),
+            "labels": {"herdr.space": "sp1", "herdr.tab": "tb1"},
+            "state": "live",
+            "status": {"app": "pi", "state": "working"},
+            "turn": 1,
+            "status_ms": 100,
+            "pid": 1000,
+            "title": "supervisor",
+        }
+        self.environment = {key: value for key, value in os.environ.items()
+                            if not key.startswith(("HERDR_", "HC_"))}
+        self.environment.update(
+            PATH=f"{self.root}:{os.environ['PATH']}",
+            XDG_STATE_HOME=str(self.root / "state"),
+            HC_TERMINAL_ID="t0",
+            HC_TERMINAL_SOCKET=str(self.server.socket_path),
+            APP_CALLS=str(self.app_calls),
+            APP_STATE=str(self.app_state),
+            AGENT_POLL_INTERVAL="0.02",
+        )
+
+    def run_agent(self, *args: str, code: int = 0) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run([str(LAUNCHER), "--cwd", str(self.project), *args],
+                                env=self.environment, capture_output=True, text=True, timeout=15)
+        self.assertEqual(code, result.returncode, result.stdout + result.stderr)
+        return result
+
+    def app_commands(self) -> list[list[str]]:
+        return [json.loads(line) for line in self.app_calls.read_text().splitlines()] if self.app_calls.exists() else []
+
+    def test_launch_list_status_wait_any_and_close_in_herdr_core(self) -> None:
+        # Reject HC_* env overrides before contacting herdr-core.
+        self.run_agent("bl-1", "-t", "-e", "HC_TERMINAL_ID=t9", code=1)
+        self.assertEqual([], self.server.calls)
+
+        # -k auto detects caller harness from herdr-core terminal.get and sends normalized prompt.
+        launched = json.loads(self.run_agent(
+            "bl-1", "-k", "auto", "-t", "bl-1", "-T", "BL-1: Fix",
+            "-e", "BL_SESSION=s1", "-p", "/skill:backlog-implement BL-1",
+        ).stdout)["result"]["agent"]
+        self.assertEqual("bl-1", launched["name"])
+        self.assertEqual("t1", launched["terminal_id"])
+        self.assertEqual("sp1", launched["workspace_id"])
+        run_params = next(params for method, params in self.server.calls if method == "terminal.run")
+        self.assertEqual("s1", run_params["env"]["BL_SESSION"])
+        self.assertEqual("bl-1", run_params["env"]["AGENT_NAME"])
+        self.assertEqual("sp1", run_params["labels"]["herdr.space"])
+        self.assertNotIn("herdr.tab", run_params["labels"])
+        send_params = next(params for method, params in self.server.calls if method == "terminal.send")
+        self.assertEqual("/skill:backlog-implement BL-1", send_params["text"])
+        self.assertIn(["do", "tab.rename", '{"id": "tb2", "name": "bl-1"}'], self.app_commands())
+        self.assertIn(["do", "pane.rename", '{"pane": "p1", "name": "BL-1: Fix"}'], self.app_commands())
+
+        # Codex automatically gets --no-daemon under herdr-core.
+        codex_plan = json.loads(self.run_agent("c1", "-k", "codex", "-t", "--dry-run").stdout)
+        self.assertEqual(["codex", "--no-daemon"], codex_plan["argv"])
+        self.assertEqual("herdr-core", codex_plan["herdr"]["runtime"])
+
+        # --list and --status normalize herdr-core terminals and focus.
+        listed = json.loads(self.run_agent("--list").stdout)["result"]["agents"]
+        by_id = {item["terminal_id"]: item for item in listed}
+        self.assertTrue(by_id["t0"]["focused"])
+        self.assertFalse(by_id["t1"]["focused"])
+        status = json.loads(self.run_agent("--status", "bl-1").stdout)["result"]["agent"]
+        self.assertEqual("working", status["agent_status"])
+
+        # --wait-any wakes on blocked/error/absent in herdr-core.
+        self.server.list_sequences = [
+            [self.server.terminals["t0"], {**self.server.terminals["t1"], "status": {"app": "pi", "state": "working"}}],
+            [self.server.terminals["t0"], {**self.server.terminals["t1"], "status": {"app": "pi", "state": "error"}}],
+        ]
+        woke = json.loads(self.run_agent("--wait-any", "bl-1", "--timeout", "5s").stdout)["result"]
+        self.assertFalse(woke["timed_out"])
+        self.assertEqual([("bl-1", "error")], [(m["name"], m["event"]) for m in woke["matched"]])
+
+        # --close closes the app pane when present, kills, and removes the terminal.
+        self.app_state.write_text(json.dumps({
+            "ls": {"spaces": [{"id": "sp1", "name": "repo", "tabs": [
+                {"id": "tb2", "name": "bl-1", "terminals": [{"terminal": "t1", "pane": "p1"}]},
+            ]}]},
+            "status": {"focused_pane": "p0", "agent": "t0"},
+        }))
+        closed = json.loads(self.run_agent("--close", "bl-1").stdout)["result"]
+        self.assertTrue(closed["closed"])
+        self.assertIn(["do", "pane.close", '{"pane": "p1"}'], self.app_commands())
+        self.assertNotIn("t1", self.server.terminals)
+
+    def test_close_on_done_reports_blocked_and_respects_focus_in_herdr_core(self) -> None:
+        self.server.get_sequences["t1"] = [
+            {"address": "t1", "name": "rev", "argv": ["pi"], "cwd": str(self.project),
+             "labels": {"herdr.space": "sp1"}, "state": "live",
+             "status": {"app": "pi", "state": "idle"}, "turn": 0},
+            {"address": "t1", "name": "rev", "argv": ["pi"], "cwd": str(self.project),
+             "labels": {"herdr.space": "sp1"}, "state": "live",
+             "status": {"app": "pi", "state": "working"}, "turn": 0},
+            {"address": "t1", "name": "rev", "argv": ["pi"], "cwd": str(self.project),
+             "labels": {"herdr.space": "sp1"}, "state": "live",
+             "status": {"app": "pi", "state": "blocked"}, "turn": 0},
+            {"address": "t1", "name": "rev", "argv": ["pi"], "cwd": str(self.project),
+             "labels": {"herdr.space": "sp1"}, "state": "live",
+             "status": {"app": "pi", "state": "done"}, "turn": 1},
+            {"address": "t1", "name": "rev", "argv": ["pi"], "cwd": str(self.project),
+             "labels": {"herdr.space": "sp1"}, "state": "live",
+             "status": {"app": "pi", "state": "done"}, "turn": 1},
+        ]
+        result = self.run_agent("rev", "-t", "-p", "Review PR", "--close-on-done", "--retain-for", "0s")
+        records = [json.loads(line)["result"] for line in result.stdout.splitlines()]
+        self.assertTrue(any(r.get("blocked") is True for r in records))
+        self.assertTrue(records[-1]["closed"])
+        self.assertNotIn("t1", self.server.terminals)
 
 
 if __name__ == "__main__":

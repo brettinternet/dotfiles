@@ -96,9 +96,55 @@ skip() {
   exit 3
 }
 
+use_herdr_core() {
+  [[ ${HERDR_ENV:-} != 1 ]] || return 1
+  if [[ -n ${HC_TERMINAL_ID:-} || -n ${HC_TERMINAL_SOCKET:-} || -n ${HC_SOCKET:-} ]]; then
+    return 0
+  fi
+  local core_sock="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core/default/default.sock"
+  if [[ -e $core_sock ]] && command -v hc >/dev/null 2>&1; then
+    return 0
+  fi
+  ! command -v herdr >/dev/null 2>&1 && command -v hc >/dev/null 2>&1
+}
+
+herdr_app_focused_terminal() {
+  command -v herdr-app >/dev/null 2>&1 || return 0
+  local app_status focused_pane app_ls
+  app_status=$(herdr-app status 2>/dev/null) || return 0
+  focused_pane=$(jq -r '.focused_pane // empty' <<<"$app_status" 2>/dev/null) || true
+  if [[ -n $focused_pane ]] && app_ls=$(herdr-app ls 2>/dev/null); then
+    jq -r --arg pane "$focused_pane" \
+      '[.spaces[]?.tabs[]?.terminals[]? | select(.pane == $pane) | .terminal][0] // empty' <<<"$app_ls" 2>/dev/null || true
+    return 0
+  fi
+  jq -r '.agent // empty' <<<"$app_status" 2>/dev/null || true
+}
+
 # Prints "STATUS FOCUSED", e.g. "done true".
 agent_state() {
-  local out
+  local out rc=0
+  if use_herdr_core; then
+    out=$(hc get "$live" --json 2>&1) || rc=$?
+    if ((rc == 0)); then
+      local parsed state addr status focused_term focused=false
+      parsed=$(jq -r '[.state // "", .address // "", .status.state // "unknown"] | @tsv' <<<"$out")
+      IFS=$'\t' read -r state addr status <<<"$parsed"
+      if [[ $state != live ]]; then
+        echo absent false
+        return 0
+      fi
+      focused_term=$(herdr_app_focused_terminal)
+      [[ -n $focused_term && $focused_term == "$addr" ]] && focused=true
+      echo "$status $focused"
+    elif ((rc == 3)) || grep -q '"not_found"' <<<"$out"; then
+      echo absent false
+    else
+      echo "hc get $live failed: $out" >&2
+      exit 1
+    fi
+    return 0
+  fi
   if out=$(herdr agent get "$live" 2>&1); then
     jq -r '.result.agent | "\(.agent_status // "unknown") \(.focused == true)"' <<<"$out"
   elif grep -q agent_not_found <<<"$out"; then

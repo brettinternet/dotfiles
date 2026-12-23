@@ -18,10 +18,15 @@ class AiInstallTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.home = Path(self.temporary.name)
         self.environment = {
-            **os.environ,
+            **{
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith(("HERDR_", "HC_"))
+            },
             "DOTFILES": str(ROOT),
             "DOTFILES_AI_TOOLS": "all",
             "HOME": str(self.home),
+            "XDG_STATE_HOME": str(self.home / "state"),
         }
         self.environment.pop("CODEX_HOME", None)
 
@@ -1370,6 +1375,85 @@ esac
         self.assertIn("--retain-for 5m --prompt /skill:pr-review --incremental 20 --", calls[10])
         run_job(3)
         self.assertEqual(11, len(log.read_text().splitlines()))
+
+    def test_agent_job_supports_herdr_core_status_and_focus(self) -> None:
+        fake_bin = self.home / "fake-hc-bin"
+        fake_bin.mkdir()
+        home_bin = self.home / ".bin"
+        home_bin.mkdir()
+        log = self.home / "agent-calls.log"
+        hc_state = self.home / "hc.state"
+        app_focus = self.home / "app.focus"
+
+        hc = fake_bin / "hc"
+        hc.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [[ -f "$HC_STATE_FILE" ]]; then\n'
+            '  cat "$HC_STATE_FILE"\n'
+            "  exit 0\n"
+            "fi\n"
+            'echo \'{"error":{"kind":"not_found","message":"no terminal"}}\' >&2\n'
+            "exit 3\n"
+        )
+        hc.chmod(0o755)
+        herdr_app = fake_bin / "herdr-app"
+        herdr_app.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [[ $1 == status ]]; then\n'
+            '  if [[ -f "$APP_FOCUS_FILE" ]]; then\n'
+            '    printf \'{"focused_pane":"p1","agent":"t9"}\\n\'\n'
+            "  else\n"
+            '    printf \'{"focused_pane":"p0","agent":"t0"}\\n\'\n'
+            "  fi\n"
+            'elif [[ $1 == ls ]]; then\n'
+            '  printf \'{"spaces":[{"id":"sp1","tabs":[{"id":"tb1","terminals":[{"terminal":"t9","pane":"p1"}]}]}]}\\n\'\n'
+            "fi\n"
+        )
+        herdr_app.chmod(0o755)
+        fake_agent = home_bin / "agent"
+        fake_agent.write_text(
+            "#!/usr/bin/env bash\n"
+            'printf \'%s\\n\' "$*" >> "$AGENT_CALLS_LOG"\n'
+        )
+        fake_agent.chmod(0o755)
+
+        project = self.home / "core-repo"
+        project.mkdir()
+        env = {
+            **self.environment,
+            "PATH": f"{fake_bin}:{self.environment['PATH']}",
+            "HC_TERMINAL_ID": "t0",
+            "HC_STATE_FILE": str(hc_state),
+            "APP_FOCUS_FILE": str(app_focus),
+            "AGENT_CALLS_LOG": str(log),
+        }
+
+        def run_job(expected_code: int, *args: str) -> subprocess.CompletedProcess[str]:
+            result = subprocess.run(
+                [str(ROOT / "ai/.bin/agent-job"), *args],
+                cwd=project,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(expected_code, result.returncode, result.stdout + result.stderr)
+            return result
+
+        # Absent terminal launches cleanly.
+        run_job(0, "launch", "review", "/skill:pr-review", "echo '[1,\"sha\"]'")
+        self.assertEqual(1, len(log.read_text().splitlines()))
+
+        # Focused live terminal is skipped (exit 3) without clobbering.
+        hc_state.write_text('{"address":"t9","state":"live","status":{"app":"pi","state":"done"}}\n')
+        app_focus.write_text("1")
+        skipped = run_job(3, "launch", "review", "/skill:pr-review", "echo '[2,\"sha2\"]'")
+        self.assertIn("focused", skipped.stdout)
+
+        # Unfocused done terminal closes via agent --close.
+        app_focus.unlink()
+        run_job(0, "close", "review")
+        self.assertIn("--close ", log.read_text().splitlines()[-1])
 
 
 if __name__ == "__main__":
