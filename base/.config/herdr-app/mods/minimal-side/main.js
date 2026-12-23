@@ -6,6 +6,7 @@ import {
   exec,
   openOverlay,
   panes,
+  props,
   run,
   setAgentOrder,
   spaces,
@@ -128,7 +129,8 @@ function statusMark(status, t) {
 }
 
 export default class MinimalSide extends View {
-  init(_props, cx) {
+  init(initProps, cx) {
+    this.section = initProps?.section ?? "all";
     this.spacesScroll = ScrollHandle.new();
     this.agentsScroll = ScrollHandle.new();
     this.git = {};
@@ -140,20 +142,25 @@ export default class MinimalSide extends View {
     this.pressed = null;
     this.over = null;
     if (!checking()) {
-      this.checkGit(cx);
-      cx.timer.every(1000, (cx) => {
-        if (window()?.visible !== false) this.checkGit(cx);
-      });
-      cx.timer.every(30000, (cx) => {
-        if (
-          window()?.visible !== false &&
-          agents().some(
-            (a) => (a.status === "blocked" || a.status === "done") && a.since != null,
-          )
-        ) {
-          cx.notify();
-        }
-      });
+      if (this.section !== "agents") {
+        this.checkGit(cx);
+        cx.timer.every(1000, (cx) => {
+          if (window()?.visible !== false) this.checkGit(cx);
+        });
+      }
+      if (this.section !== "spaces") {
+        cx.timer.every(30000, (cx) => {
+          if (
+            window()?.visible !== false &&
+            agents().some(
+              (a) =>
+                (a.status === "blocked" || a.status === "done") && a.since != null,
+            )
+          ) {
+            cx.notify();
+          }
+        });
+      }
     }
   }
 
@@ -523,7 +530,7 @@ export default class MinimalSide extends View {
       .children(rows);
   }
 
-  renderAgents(t) {
+  renderAgents(t, standalone = false) {
     const list = [...agents()].sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       const diff = (URGENCY[b.status] ?? 0) - (URGENCY[a.status] ?? 0);
@@ -531,14 +538,14 @@ export default class MinimalSide extends View {
       return (b.seq ?? 0) - (a.seq ?? 0);
     });
     setAgentOrder(list.map((a) => a.address));
-    if (list.length === 0) return null;
+    if (list.length === 0) return standalone ? div().size_full().bg(t.chrome) : null;
 
     return v_flex()
       .id("min-agents")
-      .flex_none()
-      .max_h(260)
-      .border_t_1()
-      .border_color(t.border)
+      .when(standalone, (el) => el.size_full().min_h(0).bg(t.chrome))
+      .when(!standalone, (el) =>
+        el.flex_none().max_h(260).border_t_1().border_color(t.border),
+      )
       .px(6)
       .py(6)
       .gap(2)
@@ -623,7 +630,18 @@ export default class MinimalSide extends View {
 
   render() {
     const t = theme();
-    const agentSection = this.renderAgents(t);
+    const section = props()?.section ?? this.section ?? "all";
+    if (section === "spaces") {
+      return v_flex()
+        .size_full()
+        .min_h(0)
+        .bg(t.chrome)
+        .child(this.renderSpaces(t));
+    }
+    if (section === "agents") {
+      return this.renderAgents(t, true);
+    }
+    const agentSection = this.renderAgents(t, false);
 
     return v_flex()
       .size_full()

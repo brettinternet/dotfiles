@@ -23,9 +23,24 @@
       "resizable": true,
       "children": [
         {
-          "id": "sidebar-body",
+          "id": "sidebar-spaces",
           "type": "block",
-          "content": { "mod": "minimal-side" }
+          "content": {
+            "mod": "minimal-side",
+            "props": { "section": "spaces" }
+          }
+        },
+        {
+          "id": "sidebar-agents",
+          "type": "block",
+          "size": { "px": 220 },
+          "min": 64,
+          "max": 500,
+          "resizable": true,
+          "content": {
+            "mod": "minimal-side",
+            "props": { "section": "agents" }
+          }
         }
       ]
     },
