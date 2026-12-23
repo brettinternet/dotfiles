@@ -542,10 +542,10 @@ export default class MinimalSide extends View {
 
     return v_flex()
       .id("min-agents")
+      .border_t_1()
+      .border_color(t.border)
       .when(standalone, (el) => el.size_full().min_h(0).bg(t.chrome))
-      .when(!standalone, (el) =>
-        el.flex_none().max_h(260).border_t_1().border_color(t.border),
-      )
+      .when(!standalone, (el) => el.flex_none().max_h(260))
       .px(6)
       .py(6)
       .gap(2)

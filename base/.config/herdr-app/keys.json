@@ -21,7 +21,7 @@
     "cmd-[": "agent.prev",
     "cmd-shift-l": "layout.switch",
     "cmd-n": "space.new",
-    "cmd-p": "mod.open:picker",
+    "cmd-p": "mod.open:space-picker",
     "cmd-shift-p": "app.palette",
     "cmd-,": "app.settings",
     "cmd-d": "pane.split:right",
@@ -92,6 +92,7 @@
         "confirmed": true
       }
     },
+    "ctrl-a =": "pane-actions.equalize-panes",
     "ctrl-a z": "pane.zoom",
     "ctrl-a b": "layout.toggle:sidebar",
     "ctrl-a shift-/": "app.help",
@@ -147,7 +148,7 @@
     "ctrl-a ctrl-k": "seamless-navigation.navigate-up",
     "ctrl-a ctrl-l": "seamless-navigation.navigate-right",
     "ctrl-a space": "app.palette",
-    "ctrl-a o": "mod.open:picker",
+    "ctrl-a o": "mod.open:space-picker",
     "ctrl-a ctrl-o": "mod.open:workspace-overview",
     "ctrl-a shift-o": "mod.open:dev-dir-picker",
     "ctrl-a f": "mod.open:file-path-picker",

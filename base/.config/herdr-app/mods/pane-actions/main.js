@@ -8,6 +8,7 @@ import {
   openOverlay,
   panes,
   run,
+  settings,
   spaces,
 } from "herdr";
 
@@ -102,6 +103,10 @@ export default class PaneActions extends View {
         }
         break;
       }
+      case "equalize-panes": {
+        await this.equalizePanes(cx);
+        break;
+      }
       case "last-pane": {
         const f = focused();
         if (!f?.tab) break;
@@ -136,6 +141,117 @@ export default class PaneActions extends View {
         if (spec) await this.openPopup(spec);
         break;
       }
+    }
+  }
+
+  async equalizePanes(cx) {
+    const f = focused();
+    const active = spaces().find((s) => s.active);
+    const tabId =
+      f?.tab ?? (active?.tabs ?? []).find((t) => !t.settled && t.active)?.id;
+    if (!tabId) return;
+
+    const cfg = settings();
+    const zoom = cfg.zoom || 1;
+    const fontSize = (cfg.font_size || 14) * zoom;
+    const cellW = fontSize * 0.6 * (cfg.terminal_cell_width || 1);
+    const cellH = fontSize * 1.2 * (cfg.terminal_line_height || 1);
+
+    const measure = async () => {
+      const tabPanes = panes().filter((p) => p.tab === tabId && p.terminal);
+      if (tabPanes.length < 2) return [];
+      const results = await Promise.all(
+        tabPanes.map(async (p) => {
+          try {
+            const res = await hc(["get", p.terminal, "--json"]);
+            if (res.code !== 0) return null;
+            const info = JSON.parse(res.stdout);
+            if (!info.cols || !info.rows) return null;
+            return { pane: p.pane, cols: info.cols, rows: info.rows };
+          } catch {
+            return null;
+          }
+        }),
+      );
+      return results.filter(Boolean);
+    };
+
+    for (let pass = 0; pass < 2; pass++) {
+      const items = await measure();
+      if (items.length < 2) return;
+      let moved = false;
+
+      // Horizontal groups (panes sharing the same height)
+      const byRows = new Map();
+      for (const item of items) {
+        if (!byRows.has(item.rows)) byRows.set(item.rows, []);
+        byRows.get(item.rows).push(item);
+      }
+      let resizedHorizontal = false;
+      for (const group of byRows.values()) {
+        if (group.length < 2) continue;
+        const avg = group.reduce((sum, p) => sum + p.cols, 0) / group.length;
+        let cum = 0;
+        for (let i = 0; i < group.length - 1; i++) {
+          cum += group[i].cols;
+          const diff = (i + 1) * avg - cum;
+          if (Math.abs(diff) >= 2) {
+            run("pane.resize", {
+              pane: group[i].pane,
+              direction: diff > 0 ? "right" : "left",
+              px: Math.max(1, Math.round(Math.abs(diff) * cellW)),
+            });
+            moved = true;
+            resizedHorizontal = true;
+          }
+        }
+      }
+
+      // Vertical groups (panes sharing the same width)
+      const byCols = new Map();
+      for (const item of items) {
+        if (!byCols.has(item.cols)) byCols.set(item.cols, []);
+        byCols.get(item.cols).push(item);
+      }
+      for (const group of byCols.values()) {
+        if (group.length < 2) continue;
+        const avg = group.reduce((sum, p) => sum + p.rows, 0) / group.length;
+        let cum = 0;
+        for (let i = 0; i < group.length - 1; i++) {
+          cum += group[i].rows;
+          const diff = (i + 1) * avg - cum;
+          if (Math.abs(diff) >= 1) {
+            run("pane.resize", {
+              pane: group[i].pane,
+              direction: diff > 0 ? "down" : "up",
+              px: Math.max(1, Math.round(Math.abs(diff) * cellH)),
+            });
+            moved = true;
+          }
+        }
+      }
+
+      // Mixed layout fallback (e.g. 1 full-height pane beside 2 stacked panes)
+      if (!resizedHorizontal && byRows.size > 1) {
+        const maxRows = Math.max(...items.map((p) => p.rows));
+        const full = items.filter((p) => p.rows === maxRows);
+        const others = items.filter((p) => p.rows < maxRows);
+        if (full.length === 1 && others.length >= 2) {
+          const otherCols = Math.max(...others.map((p) => p.cols));
+          const diff = (full[0].cols + otherCols) / 2 - full[0].cols;
+          if (Math.abs(diff) >= 2) {
+            run("pane.resize", {
+              pane: full[0].pane,
+              direction: diff > 0 ? "right" : "left",
+              px: Math.max(1, Math.round(Math.abs(diff) * cellW)),
+            });
+            moved = true;
+          }
+        }
+      }
+
+      if (!moved) break;
+      await cx.sleep(60);
     }
   }
 

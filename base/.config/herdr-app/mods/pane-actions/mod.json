@@ -15,6 +15,12 @@
       "words": "space workspace last end 0"
     },
     {
+      "title": "Equalize panes",
+      "command": "pane-actions.equalize-panes",
+      "group": "Panes",
+      "words": "pane equalize balance resize split"
+    },
+    {
       "title": "Close pane",
       "command": "pane-actions.close-pane",
       "group": "Panes",
