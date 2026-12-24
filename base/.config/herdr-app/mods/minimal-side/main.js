@@ -15,7 +15,6 @@ import {
 } from "herdr";
 
 const URGENCY = { blocked: 4, done: 3, working: 2, idle: 1 };
-const MACHINE_HEADER_COLOR = "#7a95a8";
 const FOLDED_STORAGE_KEY = "machines.folded";
 const GIT_READ = [
   "--no-optional-locks",
@@ -397,7 +396,7 @@ export default class MinimalSide extends View {
               )
                 .size(10)
                 .flex_none()
-                .text_color(MACHINE_HEADER_COLOR),
+                .text_color(t.ansi12),
             )
             .child(
               div()
@@ -406,7 +405,7 @@ export default class MinimalSide extends View {
                 .truncate()
                 .text_size(10.5)
                 .font_medium()
-                .text_color(hasActive ? t.accent : MACHINE_HEADER_COLOR)
+                .text_color(hasActive ? t.accent : t.ansi12)
                 .child(machine || "local"),
             )
             .when(Boolean(urgent), (el) => el.child(statusMark(urgent, t)))
