@@ -1,0 +1,67 @@
+#!/bin/sh
+# Run a command while reporting OSC 7501 working status to the terminal (e.g. herdr-core).
+# Usage: busy <command> [args...]
+set -eu
+
+if [ "$#" -eq 0 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+  printf 'usage: busy <command> [args...]\n' >&2
+  [ "$#" -eq 0 ] && exit 2
+  exit 0
+fi
+
+if [ "$1" = "--" ]; then
+  shift
+  if [ "$#" -eq 0 ]; then
+    printf 'usage: busy <command> [args...]\n' >&2
+    exit 2
+  fi
+fi
+
+if [ -n "${BUSY_ACTIVE:-}" ]; then
+  exec "$@"
+fi
+
+resolve_app() {
+  cmd="$1"
+  base=$(basename -- "$cmd")
+  if [ "$base" = "sudo" ]; then
+    shift
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --)
+          shift
+          break
+          ;;
+        -C | -D | -R | -T | -U | -g | -h | -p | -r | -t | -u)
+          shift
+          [ "$#" -gt 0 ] && shift
+          ;;
+        -*)
+          shift
+          ;;
+        *=*)
+          shift
+          ;;
+        *)
+          break
+          ;;
+      esac
+    done
+    [ "$#" -gt 0 ] && cmd="$1"
+  fi
+  app=$(basename -- "$cmd" | tr -cd 'A-Za-z0-9._-')
+  printf '%s' "${app:-cmd}"
+}
+
+app=$(resolve_app "$@")
+
+emit_status() {
+  { printf '\033]7501;state=%s:app=%s\033\134' "$1" "$app" >/dev/tty; } 2>/dev/null || true
+}
+
+trap 'emit_status clear' EXIT
+emit_status working
+
+code=0
+BUSY_ACTIVE=1 "$@" || code=$?
+exit "$code"
