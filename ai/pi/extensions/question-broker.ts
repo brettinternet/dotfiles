@@ -77,8 +77,11 @@ export interface BrokerConfig {
 interface BrokerAnswerPayload {
   header?: string;
   question?: string;
+  selectedOptions?: string[];
   selected?: string[];
-  text?: string;
+  customText?: string | null;
+  text?: string | null;
+  rawText?: string | null;
 }
 
 interface BrokerStatusPayload {
@@ -188,12 +191,18 @@ export function mapBrokerAnswersToAskResult(
           (candidate.header && candidate.header === question.header) ||
           (candidate.question && candidate.question === question.question),
       ) ?? brokerAnswers[index];
-    const selected = Array.isArray(matched?.selected)
-      ? matched.selected.filter((item): item is string => typeof item === "string" && item.length > 0)
-      : [];
+    const rawSelected = Array.isArray(matched?.selectedOptions)
+      ? matched.selectedOptions
+      : Array.isArray(matched?.selected)
+        ? matched.selected
+        : [];
+    const selected = rawSelected.filter(
+      (item): item is string => typeof item === "string" && item.length > 0,
+    );
+    const rawCustom = matched?.customText ?? matched?.text;
     const custom =
-      typeof matched?.text === "string" && matched.text.trim().length > 0
-        ? matched.text.trim()
+      typeof rawCustom === "string" && rawCustom.trim().length > 0
+        ? rawCustom.trim()
         : undefined;
     return {
       question: question.question,
@@ -294,10 +303,13 @@ function buildBrokerPayload(
     questions: questions.map((item) => ({
       header: item.header.trim().slice(0, 48),
       question: item.question.trim().slice(0, 1200),
-      options: item.options.map((option) => ({
-        label: option.label.trim().slice(0, 120),
-        description: option.description.trim().slice(0, 400),
-      })),
+      options: item.options.map((option) => {
+        const description = option.description?.trim().slice(0, 400);
+        return {
+          label: option.label.trim().slice(0, 120),
+          ...(description ? { description } : {}),
+        };
+      }),
       multiSelect: Boolean(item.multiSelect),
       allowText: item.allowText ?? true,
     })),

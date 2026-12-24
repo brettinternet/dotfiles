@@ -1211,8 +1211,8 @@ export async function applyUserApproval(
       isGit ? "Git approval" : "Shell approval",
       `${title}\n${message}`,
       [
-        { label: "Deny", description: "Block this command" },
-        { label: "Allow once", description: "Run this command once" },
+        { label: "Deny", description: "" },
+        { label: "Allow once", description: "" },
       ],
       (signal) => ctx.ui.confirm(title, message, { signal }),
       (selected) => {
@@ -1411,9 +1411,9 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE) {
           "Directory access",
           promptTitle,
           [
-            { label: "Deny", description: "Block this command" },
-            { label: "Allow once", description: "Allow this directory for this command only" },
-            { label: "Allow for this session", description: "Allow this directory for the rest of this Pi session" },
+            { label: "Deny", description: "" },
+            { label: "Allow once", description: "" },
+            { label: "Allow for this session", description: "" },
           ],
           (signal) => ctx.ui.select(promptTitle, choices, { signal }),
           (selected) => (selected.length === 1 && choices.includes(selected[0]!) ? selected[0] : undefined),

@@ -71,6 +71,43 @@ describe("question-broker Pi extension", () => {
     });
   });
 
+  test("maps agent PiBrokerQuestionAnswer wire format (selectedOptions + customText)", () => {
+    const mapped = mapBrokerAnswersToAskResult(SAMPLE_QUESTIONS, [
+      {
+        header: "Deploy target",
+        question: "Which environment should we deploy?",
+        selectedOptions: ["Prod"],
+        customText: null,
+        rawText: "Prod",
+      },
+    ]);
+    expect(mapped).toEqual({
+      cancelled: false,
+      answers: [
+        {
+          question: "Which environment should we deploy?",
+          header: "Deploy target",
+          selected: ["Prod"],
+        },
+      ],
+    });
+
+    const withCustom = mapBrokerAnswersToAskResult(SAMPLE_QUESTIONS, [
+      {
+        header: "Deploy target",
+        selectedOptions: ["Staging"],
+        customText: "canary first",
+        rawText: "Staging, canary first",
+      },
+    ]);
+    expect(withCustom.answers[0]).toEqual({
+      question: "Which environment should we deploy?",
+      header: "Deploy target",
+      selected: ["Staging"],
+      custom: "canary first",
+    });
+  });
+
   test("resolves local TUI when remote Unharness answer wins the race", async () => {
     const calls: Array<{ method: string; url: string; auth: string | null }> = [];
     const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
