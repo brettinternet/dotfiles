@@ -15,6 +15,8 @@ import {
 } from "herdr";
 
 const URGENCY = { blocked: 4, done: 3, working: 2, idle: 1 };
+const MACHINE_HEADER_COLOR = "#7a95a8";
+const FOLDED_STORAGE_KEY = "machines.folded";
 const GIT_READ = [
   "--no-optional-locks",
   "-c",
@@ -128,6 +130,19 @@ function statusMark(status, t) {
   return div().size(6).flex_none();
 }
 
+function groupStatus(groupSpaces) {
+  let best = null;
+  let rank = 0;
+  for (const s of groupSpaces) {
+    const r = URGENCY[s.status] ?? 0;
+    if (r > rank && s.status !== "idle") {
+      rank = r;
+      best = s.status;
+    }
+  }
+  return best;
+}
+
 export default class MinimalSide extends View {
   init(initProps, cx) {
     this.section = initProps?.section ?? "all";
@@ -141,6 +156,13 @@ export default class MinimalSide extends View {
     this.at = {};
     this.pressed = null;
     this.over = null;
+    try {
+      this.folded = new Set(
+        JSON.parse(localStorage.getItem(FOLDED_STORAGE_KEY) ?? "[]"),
+      );
+    } catch {
+      this.folded = new Set();
+    }
     if (!checking()) {
       if (this.section !== "agents") {
         this.checkGit(cx);
@@ -164,17 +186,38 @@ export default class MinimalSide extends View {
     }
   }
 
+  toggleMachine(machineKey, cx) {
+    const wasFolded = this.folded.has(machineKey);
+    if (wasFolded) {
+      this.folded.delete(machineKey);
+    } else {
+      this.folded.add(machineKey);
+    }
+    if (!checking()) {
+      try {
+        localStorage.setItem(
+          FOLDED_STORAGE_KEY,
+          JSON.stringify([...this.folded]),
+        );
+      } catch {}
+    }
+    if (wasFolded) this.checkGit(cx);
+    cx.notify();
+  }
+
   checkGit(cx) {
     const now = Date.now();
     const sp = spaces();
     const ps = panes();
     const { spaceByTab, locations } = spaceLocationMap(sp, ps);
     const activeKeys = new Set();
+    const visibleKeys = new Set();
     const at = {};
     for (const s of sp) {
       const { key } = locations.get(s.id);
       if (!key) continue;
       activeKeys.add(key);
+      if (!this.folded.has(s.machine ?? null)) visibleKeys.add(key);
       at[s.id] = key;
     }
     for (const k of Object.keys(this.git)) {
@@ -185,11 +228,11 @@ export default class MinimalSide extends View {
     }
 
     const due = new Set();
-    for (const k of activeKeys) {
+    for (const k of visibleKeys) {
       if (!(k in this.git)) due.add(k);
     }
     for (const [id, k] of Object.entries(at)) {
-      if (this.at[id] && this.at[id] !== k) due.add(k);
+      if (this.at[id] && this.at[id] !== k && visibleKeys.has(k)) due.add(k);
     }
     this.at = at;
 
@@ -199,14 +242,19 @@ export default class MinimalSide extends View {
       if (!p.terminal || !spaceId) continue;
       busy[p.pane] =
         p.status === "working" || !(p.program?.shell || p.program?.agent);
-      if (this.busy[p.pane] && !busy[p.pane] && at[spaceId]) {
+      if (
+        this.busy[p.pane] &&
+        !busy[p.pane] &&
+        at[spaceId] &&
+        visibleKeys.has(at[spaceId])
+      ) {
         due.add(at[spaceId]);
       }
     }
     this.busy = busy;
 
     if (window()?.active !== false) {
-      for (const k of activeKeys) {
+      for (const k of visibleKeys) {
         if (now - (this.checked[k] ?? 0) > GIT_POLL_MS) due.add(k);
       }
     }
@@ -326,18 +374,54 @@ export default class MinimalSide extends View {
     const rows = [];
 
     for (const [machine, groupSpaces] of groups.entries()) {
+      const machineKey = machine || null;
+      const folded = multiMachine && this.folded.has(machineKey);
       if (multiMachine) {
+        const urgent = folded ? groupStatus(groupSpaces) : null;
+        const hasActive = folded && groupSpaces.some((s) => s.active);
         rows.push(
-          div()
-            .px(8)
-            .pt(6)
-            .pb(2)
-            .text_size(10.5)
-            .font_medium()
-            .text_color(t.dim)
-            .child(machine || "local"),
+          h_flex()
+            .id(`min-machine-${machine || "local"}`)
+            .px(6)
+            .py(4)
+            .mt(rows.length > 0 ? 4 : 0)
+            .gap(5)
+            .items_center()
+            .rounded(5)
+            .cursor_pointer()
+            .hover((el) => el.bg(t.hover))
+            .on_click((_e, cx) => this.toggleMachine(machineKey, cx))
+            .child(
+              svg(
+                `mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`,
+              )
+                .size(10)
+                .flex_none()
+                .text_color(MACHINE_HEADER_COLOR),
+            )
+            .child(
+              div()
+                .flex_1()
+                .min_w(0)
+                .truncate()
+                .text_size(10.5)
+                .font_medium()
+                .text_color(hasActive ? t.accent : MACHINE_HEADER_COLOR)
+                .child(machine || "local"),
+            )
+            .when(Boolean(urgent), (el) => el.child(statusMark(urgent, t)))
+            .when(folded, (el) =>
+              el.child(
+                div()
+                  .flex_none()
+                  .text_size(10)
+                  .text_color(t.dim)
+                  .child(`${groupSpaces.length}`),
+              ),
+            ),
         );
       }
+      if (folded) continue;
 
       for (const { s, g, tree } of this.orderGroup(groupSpaces, locations)) {
         const globalIdx = indexById.get(s.id) ?? -1;
