@@ -221,6 +221,47 @@ describe("question-broker Pi extension", () => {
     expect(deletes[0]).toContain("reason=answered_at_desk");
   });
 
+  test("sends the approval context only when enabled, since older brokers reject unknown keys", async () => {
+    const approval = {
+      kind: "command",
+      command: "bun test",
+      cwd: "/Users/example/dev/app",
+      rule_id: "dcg:analysis_incomplete",
+      allow_option: "Allow once",
+      deny_option: "Deny",
+    } as const;
+    const post = async (flag: string | undefined, questions: AskQuestion[]) => {
+      let body: Record<string, unknown> = {};
+      const fake = makeFakePi();
+      questionBrokerExtension(fake.pi as never, {
+        env: {
+          AGENT_BROKER_CONFIG: "/nonexistent/agent-broker.json",
+          AGENT_INBOX_URL: "https://broker.example.com",
+          AGENT_INBOX_TOKEN: "tok-123",
+          AGENT_BROKER_APPROVAL_CONTEXT: flag,
+        },
+        fetchFn: (async (_input: string | URL | Request, init?: RequestInit) => {
+          if (init?.method === "POST") body = JSON.parse(String(init.body));
+          return new Response(JSON.stringify({ status: "cancelled" }), { status: 200 });
+        }) as typeof fetch,
+      });
+      fake.emitEvent("ask-user-question:open", {
+        toolCallId: "tc-approval",
+        questions,
+        approval,
+        signal: new AbortController().signal,
+        resolveRemote: () => true,
+      } satisfies AskOpenEvent);
+      await Bun.sleep(15);
+      return body;
+    };
+
+    expect((await post("1", SAMPLE_QUESTIONS)).approval).toEqual(approval);
+    expect("approval" in (await post(undefined, SAMPLE_QUESTIONS))).toBe(false);
+    // The context names one question's options, so it never rides on a multi-question request.
+    expect("approval" in (await post("1", [...SAMPLE_QUESTIONS, ...SAMPLE_QUESTIONS]))).toBe(false);
+  });
+
   test("defers to live supervisor parent agent in herdr-core, but escalates when parent is a plain shell or dead", async () => {
     const fetchCalls: string[] = [];
     const fakeFetch = (async (input: string | URL | Request) => {

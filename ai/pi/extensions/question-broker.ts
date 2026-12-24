@@ -6,6 +6,12 @@
  * questions can be answered from either the desk TUI or Unharness on mobile:
  * whichever resolves first cleanly dismisses the other.
  *
+ * A trusted in-process caller (the command guard) may attach a structured
+ * `approval` context to a single-question prompt so the agent can evaluate it
+ * against host rules. It is sent only when `approval_context` is enabled
+ * (`AGENT_BROKER_APPROVAL_CONTEXT=1`), because a broker that predates the
+ * field rejects unknown request keys.
+ *
  * When unconfigured on a machine (no `AGENT_INBOX_URL`/`AGENT_BROKER_URL` +
  * token, no `~/.config/agent-broker/config.json`, or `AGENT_BROKER_ENABLED=0`),
  * this extension is a zero-cost no-op.
@@ -50,9 +56,22 @@ export interface AskResult {
   answers: AskAnswer[];
 }
 
+/** Structured context for a command approval; never taken from model-authored questions. */
+export interface ApprovalContext {
+  kind: "command";
+  command: string;
+  cwd: string;
+  rule_id?: string;
+  allow_option: string;
+  deny_option: string;
+}
+
+const MAX_APPROVAL_COMMAND_CHARS = 4000;
+
 export interface AskOpenEvent {
   toolCallId: string;
   questions: AskQuestion[];
+  approval?: ApprovalContext;
   signal: AbortSignal;
   resolveRemote: (result: AskResult) => boolean;
 }
@@ -72,6 +91,7 @@ export interface BrokerConfig {
   agent: string;
   expiresInSeconds: number;
   deskDwellSeconds?: number;
+  approvalContext: boolean;
 }
 
 interface BrokerAnswerPayload {
@@ -177,6 +197,10 @@ export function resolveBrokerConfig(
     agent,
     expiresInSeconds,
     deskDwellSeconds,
+    approvalContext: parseBool(
+      env.AGENT_BROKER_APPROVAL_CONTEXT ?? fileCfg.approval_context,
+      false,
+    ),
   };
 }
 
@@ -297,8 +321,15 @@ function buildBrokerPayload(
   requestId: string,
   questions: AskQuestion[],
   cfg: BrokerConfig,
+  approval?: ApprovalContext,
 ): Record<string, unknown> {
+  const sendApproval =
+    cfg.approvalContext &&
+    approval !== undefined &&
+    questions.length === 1 &&
+    approval.command.length <= MAX_APPROVAL_COMMAND_CHARS;
   return {
+    ...(sendApproval ? { approval } : {}),
     request_id: requestId,
     questions: questions.map((item) => ({
       header: item.header.trim().slice(0, 48),
@@ -360,7 +391,7 @@ export function startHttpQuestionBroker(
       const postRes = await fetchFn(baseEndpoint, {
         method: "POST",
         headers,
-        body: JSON.stringify(buildBrokerPayload(requestId, event.questions, cfg)),
+        body: JSON.stringify(buildBrokerPayload(requestId, event.questions, cfg, event.approval)),
         signal,
       });
       if (!postRes.ok) return;
@@ -435,7 +466,7 @@ function startHerdrDocQuestionBroker(
     try {
       await herdrRpc(socketPath, "doc.set", {
         name: reqKey,
-        value: buildBrokerPayload(requestId, event.questions, cfg),
+        value: buildBrokerPayload(requestId, event.questions, cfg, event.approval),
         version: 0,
       });
       posted = true;

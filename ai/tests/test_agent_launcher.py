@@ -303,6 +303,9 @@ class AgentLauncherTests(unittest.TestCase):
             ("--herdr-session", "default", "--workspace", "work", "--startup-timeout", "0"),
             ("--herdr-session", "default", "--workspace", "work", "--startup-timeout", "301"),
             ("--herdr-name", "Bad", "--herdr-session", "default", "--workspace", "work"),
+            ("--label", "role=worker"),
+            ("--herdr-session", "default", "--workspace", "work", "--label", "herdr.space=other"),
+            ("--herdr-session", "default", "--workspace", "work", "--label", "repo=has space"),
         ):
             with self.subTest(bad=bad):
                 self.run_agent("alice", *bad, code=2)
@@ -339,7 +342,7 @@ class AgentLauncherTests(unittest.TestCase):
         self.clear_harness_env()
         # -k auto detects caller harness from herdr-core terminal.get and sends normalized prompt.
         launched = json.loads(self.run_agent(
-            "bl-1", "-k", "auto", "-t", "bl-1", "-T", "BL-1: Fix",
+            "bl-1", "-k", "auto", "-t", "bl-1", "-T", "BL-1: Fix", "-l", "role=worker", "-l", "bl=BL-1",
             "-e", "BL_SESSION=s1", "-p", "/skill:backlog-implement BL-1",
         ).stdout)["result"]["agent"]
         self.assertEqual("bl-1", launched["name"])
@@ -350,6 +353,7 @@ class AgentLauncherTests(unittest.TestCase):
         self.assertEqual("bl-1", run_params["env"]["AGENT_NAME"])
         self.assertEqual("sp1", run_params["labels"]["herdr.space"])
         self.assertNotIn("herdr.tab", run_params["labels"])
+        self.assertEqual(("worker", "BL-1"), (run_params["labels"]["role"], run_params["labels"]["bl"]))
         send_params = next(params for method, params in self.server.calls if method == "terminal.send")
         self.assertEqual("/skill:backlog-implement BL-1", send_params["text"])
         self.assertIn(["do", "tab.rename", '{"id": "tb2", "name": "bl-1"}'], self.app_commands())

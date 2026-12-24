@@ -34,6 +34,7 @@ async function raceRemotePrompt<T>(
   options: Array<{ label: string; description: string }>,
   runLocal: (signal: AbortSignal) => Promise<T>,
   mapRemote: (selected: string[]) => T | undefined,
+  approval?: Record<string, string>,
 ): Promise<T> {
   if (!events) return runLocal(new AbortController().signal);
   const toolCallId = `dcg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -44,6 +45,7 @@ async function raceRemotePrompt<T>(
   events.emit("ask-user-question:open", {
     toolCallId,
     questions: [{ header, question, options, multiSelect: false, allowText: false }],
+    ...(approval ? { approval } : {}),
     signal: brokerAbort.signal,
     resolveRemote: (result: { cancelled?: boolean; answers?: Array<{ selected?: string[] }> }) => {
       if (remoteWinner || brokerAbort.signal.aborted || result?.cancelled) return false;
@@ -1221,6 +1223,17 @@ export async function applyUserApproval(
         if (selected[0] === "Deny") return false;
         return undefined;
       },
+      // Structured context lets the agent match this prompt against host rules instead of prose.
+      ctx.cwd
+        ? {
+            kind: "command",
+            command,
+            cwd: ctx.cwd,
+            ...(decision.ruleId ? { rule_id: decision.ruleId } : {}),
+            allow_option: "Allow once",
+            deny_option: "Deny",
+          }
+        : undefined,
     );
     return approved ? ALLOW : { deny: true, reason: "Blocked by user." };
   } finally {

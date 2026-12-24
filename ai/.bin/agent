@@ -17,6 +17,7 @@
 #                                            # preview only; does not contact Herdr
 #   agent bob -k auto -t review -p '/skill:backlog-implement'
 #                                            # match caller harness; rewrites /skill: for claude/codex
+#   agent bl-12 -t -l role=worker -l bl=BL-12 # herdr-core labels, so supervisors can tell agents apart
 #   agent --list                             # list live agents and their locations
 #   agent --status alice                     # inspect alice's current status as JSON
 #   agent --wait-any alice bob --timeout 4m  # wait until any named agent blocks, finishes, or exits
@@ -62,6 +63,8 @@ KIND_CHOICES = (*KINDS, "auto")
 WAIT_STATES = ("idle", "working", "blocked", "done", "error", "unknown", "absent")
 WAIT_ANY_DEFAULT_STATES = ("blocked", "done", "idle", "error", "unknown")
 LIVE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+# Dotless keys keep callers out of the reserved herdr.* placement labels.
+LABEL = re.compile(r"([a-z][a-z0-9_-]{0,31})=([A-Za-z0-9._/-]{1,64})")
 DEFAULT_STARTUP_TIMEOUT = 30
 PI_LAUNCHERS_PATH = Path(__file__).resolve().parents[1] / "pi/launchers.json"
 
@@ -201,6 +204,8 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
     herdr.add_argument("--reuse-pane", action="store_true",
                        help="replace the exact named agent in the selected tab; implies --reuse-tab")
     herdr.add_argument("-T", "--pane-title", metavar="TITLE", help="label the created pane")
+    herdr.add_argument("-l", "--label", action="append", default=[], metavar="KEY=VALUE",
+                       help="herdr-core terminal label such as role=worker or bl=BL-12; repeatable")
     herdr.add_argument("-f", "--focus", action="store_true", help="focus the created pane")
     parser.add_argument("--wait", action="store_true",
                         help="wait for the launched agent process to exit, regardless of lifecycle status; "
@@ -301,7 +306,7 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
         parser.error("NAME must not be blank")
     args.herdr = any(value is not None for value in (args.workspace, args.tab, args.split))
     if not args.herdr:
-        if args.focus or args.close_on_done or any(value is not None for value in
+        if args.focus or args.close_on_done or args.label or any(value is not None for value in
                              (args.herdr_name, args.herdr_session, args.pane_title, args.startup_timeout,
                               args.prompt)):
             parser.error("Herdr options require --workspace, --tab, or --split")
@@ -320,6 +325,12 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
         parser.error("--tab title must not be blank")
     if args.pane_title == "--clear":
         parser.error("--pane-title cannot be --clear; Herdr reads it as a flag")
+    args.labels = {}
+    for label in args.label:
+        parsed = LABEL.fullmatch(label)
+        if parsed is None:
+            parser.error(f"--label must match {LABEL.pattern}")
+        args.labels[parsed[1]] = parsed[2]
     if args.herdr_name is not None and not LIVE_NAME.fullmatch(args.herdr_name):
         parser.error(f"--herdr-name must match {LIVE_NAME.pattern}")
     if herdr_core_socket_path(args.herdr_session) is None:
@@ -384,6 +395,7 @@ def preview(args: argparse.Namespace, native: list[str], variables: dict[str, st
             "split": args.split,
             "caller_pane_id": os.environ.get("HC_TERMINAL_ID") if args.split else None,
             "pane_title": args.pane_title,
+            "labels": args.labels,
             "focus": args.focus,
             "startup_timeout_seconds": args.startup_timeout or DEFAULT_STARTUP_TIMEOUT,
             "wait": args.wait,
@@ -569,7 +581,7 @@ def launch_herdr_core(args: argparse.Namespace, native: list[str], variables: di
         "cwd": str(args.cwd),
         "name": name,
         "env": variables,
-        "labels": labels,
+        "labels": {**args.labels, **labels},
         "keep": True,
         "outlive_parent": True,
         "no_notify": True,
