@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Claude Code PermissionRequest hook bridging approvals to the agent broker.
+"""Claude Code / Codex PermissionRequest hook bridging approvals to the agent broker.
 
 When the operator is active at their desk, the broker returns `{}` immediately
-so Claude Code renders its native local TUI prompt. When away, the broker parks
-on a content-bound Unharness approval and returns an exact `allow`/`deny`
+so the CLI renders its native local TUI prompt. When away, the broker parks on
+a content-bound Unharness approval and returns an exact `allow`/`deny`
 `hookSpecificOutput` decision.
 
 If no broker is configured on this machine (or `AGENT_BROKER_ENABLED=0`), the
-hook prints `{}` immediately so local Claude Code usage is unaffected.
+hook prints `{}` immediately so local usage is unaffected.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import secrets
@@ -26,6 +27,7 @@ DEFAULT_EXPIRES_SECONDS = 240
 MIN_EXPIRES_SECONDS = 15
 MAX_EXPIRES_SECONDS = 900
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "agent-broker" / "config.json"
+VALID_SOURCES = ("claude", "codex")
 
 
 def make_deny(message: str) -> dict[str, Any]:
@@ -60,13 +62,21 @@ def clamp_expires(raw: Any) -> int:
     return max(MIN_EXPIRES_SECONDS, min(MAX_EXPIRES_SECONDS, parsed))
 
 
-def normalize_broker_url(raw_url: str) -> str:
+def normalize_source(raw: Any) -> str:
+    value = str(raw or "").strip().lower()
+    return value if value in VALID_SOURCES else "claude"
+
+
+def normalize_broker_url(raw_url: str, source: str = "claude") -> str:
     trimmed = raw_url.strip().rstrip("/")
     if not trimmed:
         return ""
-    if trimmed.endswith("/v1/broker/approvals/claude"):
-        return trimmed
-    return f"{trimmed}/v1/broker/approvals/claude"
+    effective_source = normalize_source(source)
+    for known in VALID_SOURCES:
+        suffix = f"/v1/broker/approvals/{known}"
+        if trimmed.endswith(suffix):
+            return f"{trimmed[:-len(suffix)]}/v1/broker/approvals/{effective_source}"
+    return f"{trimmed}/v1/broker/approvals/{effective_source}"
 
 
 def load_file_config(env: dict[str, str]) -> dict[str, Any]:
@@ -79,8 +89,9 @@ def load_file_config(env: dict[str, str]) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def resolve_config(env: dict[str, str]) -> dict[str, Any]:
+def resolve_config(env: dict[str, str], source: str | None = None) -> dict[str, Any]:
     file_cfg = load_file_config(env)
+    effective_source = normalize_source(source or env.get("AGENT_BROKER_SOURCE"))
     enabled = parse_bool(
         env.get("AGENT_BROKER_ENABLED", file_cfg.get("enabled", True)),
         True,
@@ -108,7 +119,8 @@ def resolve_config(env: dict[str, str]) -> dict[str, Any]:
         or socket.gethostname().split(".")[0]
     ).strip()
     pane_id = (env.get("HC_TERMINAL_ID") or env.get("HERDR_PANE_ID") or "").strip()
-    agent = (env.get("HERDR_AGENT") or "claude").strip() or "claude"
+    run_label = (env.get("HERDR_RUN") or "").strip()
+    agent = (env.get("HERDR_AGENT") or effective_source).strip() or effective_source
     expires_in = clamp_expires(
         env.get("AGENT_BROKER_EXPIRES_SECONDS") or file_cfg.get("expires_in_seconds")
     )
@@ -118,12 +130,14 @@ def resolve_config(env: dict[str, str]) -> dict[str, Any]:
     )
 
     return {
+        "source": effective_source,
         "enabled": enabled,
         "transport": raw_transport,
-        "url": normalize_broker_url(raw_url),
+        "url": normalize_broker_url(raw_url, effective_source),
         "token": token,
         "machine": machine,
         "pane_id": pane_id,
+        "run": run_label,
         "agent": agent,
         "expires_in_seconds": expires_in,
         "fail_closed": fail_closed,
@@ -280,9 +294,11 @@ def has_live_supervisor_parent(cfg: dict[str, Any], env: dict[str, str]) -> bool
 def handle_permission_request(
     event: dict[str, Any],
     env: dict[str, str] | None = None,
+    *,
+    source: str | None = None,
 ) -> dict[str, Any]:
     effective_env = env if env is not None else dict(os.environ)
-    cfg = resolve_config(effective_env)
+    cfg = resolve_config(effective_env, source=source)
     if not cfg["enabled"]:
         return {}
     if has_live_supervisor_parent(cfg, effective_env):
@@ -290,11 +306,20 @@ def handle_permission_request(
 
     tool_name = str(event.get("tool_name") or "").strip()
     if not tool_name:
+        if cfg["fail_closed"]:
+            return make_deny("Invalid PermissionRequest payload: missing tool_name (fail-closed)")
         return {}
 
     raw_tool_input = event.get("tool_input")
-    tool_input = raw_tool_input if isinstance(raw_tool_input, dict) else {}
-    request_id = f"cpr_{secrets.token_hex(8)}"
+    if isinstance(raw_tool_input, dict):
+        tool_input = raw_tool_input
+    elif raw_tool_input is None:
+        tool_input = {}
+    else:
+        tool_input = {"input": raw_tool_input}
+
+    prefix = "xpr" if cfg["source"] == "codex" else "cpr"
+    request_id = f"{prefix}_{secrets.token_hex(8)}"
     payload: dict[str, Any] = {
         "request_id": request_id,
         "tool_name": tool_name[:128],
@@ -303,11 +328,15 @@ def handle_permission_request(
         "agent": cfg["agent"],
         "expires_in_seconds": cfg["expires_in_seconds"],
     }
+    if cfg["source"] != "claude":
+        payload["source"] = cfg["source"]
     cwd = event.get("cwd")
     if isinstance(cwd, str) and cwd.strip():
         payload["cwd"] = cwd.strip()[:512]
     if cfg["pane_id"]:
         payload["pane_id"] = cfg["pane_id"]
+    if cfg["run"]:
+        payload["run"] = cfg["run"][:64]
 
     use_http = cfg["transport"] in {"auto", "http"} and bool(cfg["url"] and cfg["token"])
     if use_http:
@@ -317,7 +346,10 @@ def handle_permission_request(
     return {}
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--source", choices=VALID_SOURCES, default=None)
+    args, _ = parser.parse_known_args(argv)
     try:
         raw = sys.stdin.read()
         event = json.loads(raw) if raw.strip() else {}
@@ -327,7 +359,7 @@ def main() -> None:
     if not isinstance(event, dict):
         print("{}")
         return
-    result = handle_permission_request(event)
+    result = handle_permission_request(event, source=args.source)
     print(json.dumps(result))
 
 

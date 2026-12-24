@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'python3 \"$HOME/.codex/hooks/permission-broker.py\" --source codex'",
+            "timeout": 310,
+            "onFailure": "block",
+            "statusMessage": "Waiting for approval from Unharness"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -115,6 +115,35 @@ class PermissionBrokerTests(unittest.TestCase):
             self.assertEqual("work-a", mock.requests[0][2]["machine"])
             self.assertEqual("t7", mock.requests[0][2]["pane_id"])
 
+    def test_codex_source_routes_to_codex_endpoint_and_forwards_run(self) -> None:
+        allow_resp = {
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": {"behavior": "allow"},
+            }
+        }
+        with _MockBrokerServer(lambda *_: (200, allow_resp)) as mock:
+            env = {
+                "AGENT_BROKER_CONFIG": str(Path(self.tmpdir.name) / "missing.json"),
+                "AGENT_BROKER_URL": f"http://127.0.0.1:{mock.port}/v1/broker/approvals/claude",
+                "AGENT_INBOX_TOKEN": "tok-secret",
+                "HERDR_MACHINE": "work-a",
+                "HERDR_RUN": "run-42",
+            }
+            out = self.mod.handle_permission_request(
+                {"tool_name": "Bash", "tool_input": "git status"},
+                env,
+                source="codex",
+            )
+            self.assertEqual(allow_resp, out)
+            path, _auth, body = mock.requests[0]
+            self.assertEqual("/v1/broker/approvals/codex", path)
+            self.assertEqual("codex", body["source"])
+            self.assertEqual("codex", body["agent"])
+            self.assertTrue(body["request_id"].startswith("xpr_"))
+            self.assertEqual({"input": "git status"}, body["tool_input"])
+            self.assertEqual("run-42", body["run"])
+
     def test_unreachable_broker_respects_fail_closed_setting(self) -> None:
         base_env = {
             "AGENT_BROKER_CONFIG": str(Path(self.tmpdir.name) / "missing.json"),
@@ -137,12 +166,14 @@ class PermissionBrokerTests(unittest.TestCase):
         sock_path = Path(self.tmpdir.name) / "herdr.sock"
         docs: dict[str, Any] = {}
         stop = threading.Event()
+        ready = threading.Event()
 
         def serve():
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
                 srv.bind(str(sock_path))
                 srv.listen(8)
                 srv.settimeout(0.2)
+                ready.set()
                 while not stop.is_set():
                     try:
                         conn, _ = srv.accept()
@@ -179,6 +210,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
+        self.assertTrue(ready.wait(timeout=2))
         try:
             env = {
                 "AGENT_BROKER_CONFIG": str(Path(self.tmpdir.name) / "missing.json"),

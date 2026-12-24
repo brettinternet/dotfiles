@@ -324,6 +324,31 @@ class AiInstallTests(unittest.TestCase):
             merged["hooks"]["UserPromptSubmit"],
         )
 
+    def test_codex_hooks_merge_preserves_existing_session_start(self) -> None:
+        hooks = self.home / ".codex/hooks.json"
+        hooks.parent.mkdir(parents=True)
+        existing_session_start = [
+            {"hooks": [{"type": "command", "command": "rex session-start", "timeout": 5}]}
+        ]
+        hooks.write_text(json.dumps({"hooks": {"SessionStart": existing_session_start}}))
+        arguments = (
+            "python3",
+            "ai/claude/merge-settings.py",
+            "ai/codex/hooks.json",
+            str(hooks),
+        )
+
+        self.run_command(*arguments)
+        self.run_command(*arguments)
+
+        merged = json.loads(hooks.read_text())
+        preferred = json.loads((ROOT / "ai/codex/hooks.json").read_text())
+        self.assertEqual(existing_session_start, merged["hooks"]["SessionStart"])
+        self.assertEqual(
+            preferred["hooks"]["PermissionRequest"],
+            merged["hooks"]["PermissionRequest"],
+        )
+
     def test_generated_config_is_current(self) -> None:
         self.run_command("python3", "ai/generate-config.py", "--check")
         self.run_command("ai/.bin/ai-config", "check")

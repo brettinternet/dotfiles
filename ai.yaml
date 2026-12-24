@@ -14,6 +14,7 @@
     - ~/.pi/agent/agents
     - ~/.pi/agent/themes
     - ~/.codex
+    - ~/.codex/hooks
 - shell:
     - command: ai/.bin/configure-ai-tools
       description: Install the selected AI tools and remove deselected managed tools
@@ -85,6 +86,22 @@
         fi
         python3 ai/claude/merge-settings.py ai/claude/settings.json "$target"
       description: Merge managed preferences into Claude Code settings
+      stdout: true
+      stderr: true
+    - command: |
+        set -eu
+        ai/.bin/ai-tool-enabled codex || exit 0
+        mkdir -p "$HOME/.codex"
+        target="$HOME/.codex/hooks.json"
+        if [ -L "$target" ]; then
+          unlink "$target"
+        fi
+        if [ -e "$target" ] && [ ! -f "$target" ]; then
+          printf 'Codex hooks target exists but is not a regular file: %s\n' "$target" >&2
+          exit 1
+        fi
+        python3 ai/claude/merge-settings.py ai/codex/hooks.json "$target"
+      description: Merge managed hooks into Codex CLI hooks.json
       stdout: true
       stderr: true
     - command: ai/.bin/install-agent-commands
@@ -223,6 +240,9 @@
     # Codex
     ~/.codex/AGENTS.md:
       path: ai/AGENTS.md
+      if: ai/.bin/ai-tool-enabled codex
+    ~/.codex/hooks/permission-broker.py:
+      path: ai/claude/permission-broker.py
       if: ai/.bin/ai-tool-enabled codex
     ~/.agents/skills/:
       glob: true

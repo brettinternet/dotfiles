@@ -98,6 +98,7 @@ def remove_managed_links(selected: set[str]) -> None:
             home / ".claude/CLAUDE.md",
             home / ".claude/statusline-command.sh",
             home / ".claude/keybindings.json",
+            home / ".claude/hooks/permission-broker.py",
             home / ".claude/hooks/session-title.py",
             home / ".claude/skills",
         ],
@@ -108,7 +109,10 @@ def remove_managed_links(selected: set[str]) -> None:
             home / ".pi/agent/extensions/subagent/config.json",
             home / ".config/dcg/config.toml",
         ],
-        "codex": [home / ".codex/AGENTS.md"],
+        "codex": [
+            home / ".codex/AGENTS.md",
+            home / ".codex/hooks/permission-broker.py",
+        ],
     }
 
     for tool, paths in destinations.items():
