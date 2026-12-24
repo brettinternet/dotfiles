@@ -54,14 +54,33 @@ resolve_app() {
 }
 
 app=$(resolve_app "$@")
+ping_seconds="${BUSY_PING_SECONDS:-5}"
+case "$ping_seconds" in
+  '' | *[!0-9]*) ping_seconds=5 ;;
+esac
 
 emit_status() {
   { printf '\033]7501;state=%s:app=%s\033\134' "$1" "$app" >/dev/tty; } 2>/dev/null || true
 }
 
-trap 'emit_status clear' EXIT
+start_s=$(date +%s)
+finished=0
+trap '[ "$finished" -eq 0 ] && emit_status clear' EXIT
 emit_status working
 
 code=0
 BUSY_ACTIVE=1 "$@" || code=$?
+
+elapsed=$(($(date +%s) - start_s))
+finished=1
+if [ "$elapsed" -ge "$ping_seconds" ]; then
+  if [ "$code" -eq 0 ]; then
+    emit_status "done"
+  else
+    emit_status error
+  fi
+else
+  emit_status clear
+fi
+
 exit "$code"
