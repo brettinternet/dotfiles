@@ -71,7 +71,7 @@ Pi’s `/access` grants below are **Pi-only**, not DCG CLI commands. For Claude,
 use `/add-dir /abs/path` or launch with `claude --add-dir /abs/path`. For Codex,
 `codex --add-dir /abs/path` adds a writable directory to its sandbox.
 
-`dcg-guard` limits Bash `cd`/`rg`/`grep` to the session root. It is a command guard, **not a sandbox**.
+`dcg-guard` limits Bash `cd` to the session root and keeps `rg`/`grep` off sensitive directories (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/sops`, `~/.kube`, `/etc`). It is a command guard, **not a sandbox**.
 
 ```text
 /access allow /abs/path
@@ -80,7 +80,7 @@ use `/add-dir /abs/path` or launch with `claude --add-dir /abs/path`. For Codex,
 /access revoke /abs/path
 ```
 
-Blocked commands prompt **Deny / Allow once / Allow for this session**. Session grants survive `/reload` and resume, not forks.
+Blocked commands prompt **Deny / Allow once / Allow for this session / Allow permanently** (snapping non-sensitive paths inside a Git repo to the repo root; permanent allow is omitted for sensitive paths). Session grants survive `/reload` and resume, not forks.
 
 ## Agents
 

@@ -5,3 +5,16 @@ log_file = "~/.local/share/dcg/blocked.log"
 [history]
 enabled = true
 redaction_mode = "pattern"
+
+[policy.rules]
+# Unverified static-analysis heuristics (parser misses, not detected destructive ops).
+# Destructive heredoc rules (rm_rf, os_unlink, shutil_rmtree) and remote pipeline-consumer stay enforced.
+"heredoc.posix:inline-launcher-unverified" = "warn"
+"heredoc.posix:substitution-unverified" = "warn"
+"heredoc.posix:executable-unverified" = "warn"
+"heredoc.shell:launcher-unverified" = "warn"
+"heredoc.python:subprocess_run.argv_unverified" = "warn"
+"heredoc.python:subprocess_check_output.argv_unverified" = "warn"
+"heredoc.python:exec_sink.argv_unverified" = "warn"
+"heredoc.typescript:exec_sink.argv_unverified" = "warn"
+"core.git:branch-dynamic-token" = "warn"

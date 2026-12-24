@@ -1,15 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
   applyUserApproval,
   type GitOwnership,
+  grantRootForPath,
   guardedShellCall,
   isLinkedGitCheckout,
+  isSensitivePath,
   localBashIntegrityDecision,
   localDestructiveTargetDecision,
+  requiresIncompleteAnalysisApproval,
   resetGitOwnership,
   verifyCheckoutOwnership,
 } from "../pi/extensions/dcg-guard";
@@ -137,48 +140,61 @@ describe("local Bash integrity policy", () => {
   );
 
   test.each([
-    "rg -n 'stale_revision|revision_conflict' /Usersnergies",
-    "rg -n 'stale_revision|revision_conflict' /Users/brett/dev/FMresso",
-    "rg -n needle /Usersnergies | head -20",
-  ])("rejects searches outside the session root: %s", (command: string) => {
+    "rg -n needle ../outside",
+    "grep -r needle ../outside",
+    "rg -n needle src/*.ts",
+    "rg -n needle ~/dev/me/other-repo/src",
+  ])("allows non-sensitive read-only searches outside the session root: %s", (command: string) => {
+    expect(localBashIntegrityDecision({ command }, cwd).deny).toBe(false);
+  });
+
+  test.each([
+    "rg -n secret ~/.ssh",
+    "grep -r secret ~/.gnupg",
+    "rg -n token ~/.config/sops",
+    "rg -n key ~/.aws/credentials",
+    "rg -n root /etc/hosts | head -20",
+    "rg -f ~/.ssh/config .",
+    "LC_ALL=C rg -n secret ~/.kube/config",
+    "$(printf 'rg -n secret ~/.ssh')",
+    `rg "$(rg -n secret ~/.ssh)" .`,
+    "true & rg -n secret ~/.ssh",
+    "rg -n secret ~/.ssh/*",
+  ])("rejects searches targeting sensitive directories: %s", (command: string) => {
     const decision = localBashIntegrityDecision({ command }, cwd);
 
+    expect(decision.deny).toBe(true);
+  });
+
+  test.each([
+    "if true; then rg needle ~/.ssh; fi",
+    "true && { rg needle ~/.ssh; }",
+    "(rg needle ~/.ssh)",
+    "search() { rg needle ~/.ssh; }; search",
+    'sh -c "rg needle ~/.ssh"',
+    'env LC_ALL=C /bin/bash -lc "rg needle ~/.ssh"',
+    'eval "rg needle ~/.ssh"',
+  ])("rejects shell bodies that hide sensitive searches: %s", (command: string) => {
+    const decision = localBashIntegrityDecision({ command }, cwd);
+    expect(decision.deny).toBe(true);
+    expect(decision.reason).toContain("sensitive directory");
+  });
+
+  test.each([
+    "if true; then cd ../outside && ls; fi",
+    'sh -c "cd ../outside && ls"',
+    'eval "cd ../outside && ls"',
+  ])("rejects shell bodies that hide outside-root cd: %s", (command: string) => {
+    const decision = localBashIntegrityDecision({ command }, cwd);
     expect(decision.deny).toBe(true);
     expect(decision.reason).toContain("outside the session root");
   });
 
-  test.each([
-    "rg -n secret ../outside",
-    "grep -r secret ../outside",
-    "rg -f ../outside/patterns .",
-    "LC_ALL=C rg -n secret /Usersnergies",
-    "$(printf 'rg -n secret ../outside')",
-    `rg "$(rg -n secret ../outside)" .`,
-    "true & rg -n secret ../outside",
-    "rg -n secret ~/outside",
-  ])("rejects alternate outside-root search forms: %s", (command: string) => {
-    expect(localBashIntegrityDecision({ command }, cwd).deny).toBe(true);
-  });
-
-  test.each([
-    "if true; then rg needle ../outside; fi",
-    "true && { rg needle ../outside; }",
-    "(rg needle ../outside)",
-    "search() { rg needle ../outside; }; search",
-    'sh -c "rg needle ../outside"',
-    'env LC_ALL=C /bin/bash -lc "rg needle ../outside"',
-    'eval "rg needle ../outside"',
-  ])("rejects shell bodies that hide outside-root searches: %s", (command: string) => {
-    const decision = localBashIntegrityDecision({ command }, cwd);
-    expect(decision.deny).toBe(true);
-    expect(decision.reason).toContain("outside the session root");
-  });
-
-  test("expands home-relative search paths to accessPath for interactive approval", () => {
-    const decision = localBashIntegrityDecision({ command: "rg -n secret ~/outside" }, cwd);
+  test("expands home-relative sensitive search paths to accessPath for interactive approval", () => {
+    const decision = localBashIntegrityDecision({ command: "rg -n secret ~/.ssh/config" }, cwd);
     expect(decision.deny).toBe(true);
     expect(decision.accessPath).toBeDefined();
-    expect(decision.accessPath?.endsWith("/outside")).toBe(true);
+    expect(decision.accessPath?.endsWith("/.ssh/config")).toBe(true);
   });
 
   test.each([
@@ -209,33 +225,56 @@ describe("local Bash integrity policy", () => {
   });
 
   test.each([
-    "rg needle /dev/null",
-    "rg needle /dev/zero",
-    "rg needle . > /dev/zero",
-    "rg needle . > /dev/null-extra",
-    "rg '> /dev/null' ../outside",
-    "rg needle . \\> /dev/null",
-    "rg needle ../outside >/dev/null",
-    "rg 2>/dev/null needle ../outside",
-    'rg "2">/dev/null ../outside',
-    "rg needle>/dev/null ../outside",
-    ">/dev/null rg needle ../outside",
-  ])("does not let null redirections exempt search paths: %s", (command: string) => {
+    "rg '> /dev/null' ~/.ssh",
+    "rg needle ~/.ssh >/dev/null",
+    "rg 2>/dev/null needle ~/.ssh",
+    'rg "2">/dev/null ~/.ssh',
+    "rg needle>/dev/null ~/.ssh",
+    ">/dev/null rg needle ~/.ssh",
+  ])("does not let null redirections exempt sensitive search paths: %s", (command: string) => {
     expect(localBashIntegrityDecision({ command }, cwd).deny).toBe(true);
   });
 
-  test("rejects a search through a symlink outside the session root", () => {
-    const root = mkdtempSync(join(tmpdir(), "dcg-guard-root-"));
-    const outside = mkdtempSync(join(tmpdir(), "dcg-guard-outside-"));
-    const link = join(root, "outside-link");
-    symlinkSync(outside, link);
+  test("rejects a search through a symlink to a sensitive directory and cd through an outside symlink", () => {
+    const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), "dcg-guard-home-")));
+    const root = join(fakeHome, "project");
+    const sshDir = join(fakeHome, ".ssh");
+    const outside = join(fakeHome, "outside");
+    mkdirSync(root);
+    mkdirSync(sshDir);
+    mkdirSync(outside);
+    const sshLink = join(root, "ssh-link");
+    const outsideLink = join(root, "outside-link");
+    symlinkSync(sshDir, sshLink);
+    symlinkSync(outside, outsideLink);
 
     try {
-      expect(localBashIntegrityDecision({ command: "rg -n secret outside-link" }, root).deny).toBe(true);
+      expect(localBashIntegrityDecision({ command: "rg -n secret ssh-link" }, root, [], fakeHome).deny).toBe(true);
+      expect(localBashIntegrityDecision({ command: "rg -n needle outside-link" }, root, [], fakeHome).deny).toBe(false);
+      expect(localBashIntegrityDecision({ command: "cd outside-link && ls" }, root, [], fakeHome).deny).toBe(true);
     } finally {
-      unlinkSync(link);
-      rmdirSync(root);
-      rmdirSync(outside);
+      rmSync(fakeHome, { recursive: true, force: true });
+    }
+  });
+
+  test("snaps non-sensitive grant roots to the enclosing Git repo root and never widens sensitive paths", () => {
+    const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), "dcg-grant-root-")));
+    const repo = join(fakeHome, "repo");
+    const nested = join(repo, "packages", "app", "src");
+    const plain = join(fakeHome, "plain", "sub");
+    const sshSub = join(fakeHome, ".ssh", "config.d");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(nested, { recursive: true });
+    mkdirSync(plain, { recursive: true });
+    mkdirSync(sshSub, { recursive: true });
+
+    try {
+      expect(grantRootForPath(nested, fakeHome)).toBe(repo);
+      expect(grantRootForPath(plain, fakeHome)).toBe(plain);
+      expect(isSensitivePath(sshSub, fakeHome)).toBe(true);
+      expect(grantRootForPath(sshSub, fakeHome)).toBe(sshSub);
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true });
     }
   });
 
@@ -270,9 +309,9 @@ describe("local Bash integrity policy", () => {
       expect(localBashIntegrityDecision({ command }, cwd).deny).toBe(false);
     }
     for (const command of [
-      "grep --exclude-from ../outside/patterns needle .",
-      "rg --file ../outside/patterns .",
-      "rg --glob '*.yaml' needle ../outside",
+      "grep --exclude-from ~/.ssh/patterns needle .",
+      "rg --file ~/.ssh/patterns .",
+      "rg --glob '*.yaml' needle ~/.ssh",
     ]) {
       expect(localBashIntegrityDecision({ command }, cwd).deny).toBe(true);
     }
@@ -300,7 +339,10 @@ describe("Git ownership discovery", () => {
       expect(await verifyCheckoutOwnership(checkout, "creator", managedCwd, run)).toBe(true);
       writeFileSync(receiptPath, JSON.stringify(receipt));
       expect(await verifyCheckoutOwnership(checkout, "creator", "/primary", run)).toBe(true);
-      expect(await verifyCheckoutOwnership(checkout, "other", managedCwd, run)).toBe(false);
+      // Supervised/resumed session running inside the receipted non-primary worktree is trusted.
+      expect(await verifyCheckoutOwnership(checkout, "other", managedCwd, run)).toBe(true);
+      // Cross-session access to a sibling worktree from outside still requires matching session_id.
+      expect(await verifyCheckoutOwnership(checkout, "other", "/primary", run)).toBe(false);
       expect(await verifyCheckoutOwnership({ ...checkout, branch: "changed" }, "creator", managedCwd, run)).toBe(false);
       expect(await verifyCheckoutOwnership({ ...checkout, gitDir: repoKey }, "creator", managedCwd, run)).toBe(false);
       listing.items[0].worktree.main = true;
@@ -1011,7 +1053,7 @@ describe("dcg user approval", () => {
     expect(primary.deny).toBe(true);
   });
 
-  test("prompts for interactive approval on indeterminate and non-critical heredoc blocks, not critical or filesystem rules", async () => {
+  test("auto-allows benign local indeterminate commands while prompting on external boundaries and destructive keywords", async () => {
     const indeterminate = {
       deny: true,
       reason: "Safety evaluation could not finish [dcg:analysis_incomplete]",
@@ -1030,14 +1072,40 @@ describe("dcg user approval", () => {
       severity: "critical",
     };
 
+    expect(requiresIncompleteAnalysisApproval("python3 -c 'print(1)'")).toBe(false);
+    expect(requiresIncompleteAnalysisApproval("ssh pdq 'sh -eu' <<'REMOTE'\necho hi\nREMOTE")).toBe(true);
+    expect(requiresIncompleteAnalysisApproval("python3 -c 'import shutil; shutil.rmtree(\"/tmp/x\")'")).toBe(true);
+    expect(requiresIncompleteAnalysisApproval("curl -X POST https://example.com/hook")).toBe(true);
+
+    let promptedLocal = false;
     expect(
       (await applyUserApproval(indeterminate, "python3 -c 'print(1)'", {
+        hasUI: true,
+        ui: { confirm: async () => { promptedLocal = true; return false; } },
+      })).deny,
+    ).toBe(false);
+    expect(promptedLocal).toBe(false);
+    expect(
+      (await applyUserApproval(indeterminate, "python3 -c 'print(1)'", {
+        hasUI: false,
+        ui: { confirm: async () => false },
+      })).deny,
+    ).toBe(false);
+
+    expect(
+      (await applyUserApproval(indeterminate, "ssh pdq 'sh -eu' <<'REMOTE'\necho ok\nREMOTE", {
         hasUI: true,
         ui: { confirm: async () => true },
       })).deny,
     ).toBe(false);
     expect(
-      (await applyUserApproval(indeterminate, "python3 -c 'print(1)'", {
+      (await applyUserApproval(indeterminate, "ssh pdq 'sh -eu' <<'REMOTE'\necho ok\nREMOTE", {
+        hasUI: false,
+        ui: { confirm: async () => true },
+      })).deny,
+    ).toBe(true);
+    expect(
+      (await applyUserApproval(indeterminate, "python3 -c 'import shutil; shutil.rmtree(\"/tmp/x\")'", {
         hasUI: false,
         ui: { confirm: async () => true },
       })).deny,

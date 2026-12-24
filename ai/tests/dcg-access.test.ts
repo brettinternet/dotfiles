@@ -35,6 +35,7 @@ function fixture() {
   const notifications: string[] = [];
   const choices: Array<string | undefined> = [];
   const prompts: string[] = [];
+  const offeredOptions: string[][] = [];
   let handler: (args: string, ctx: Context) => Promise<void>;
   let complete: NonNullable<Parameters<API["registerCommand"]>[1]["getArgumentCompletions"]>;
   let start: (_event: unknown, ctx: Context) => Promise<unknown>;
@@ -58,8 +59,9 @@ function fixture() {
     sessionManager: { getSessionId: () => sessionId, getEntries: () => entries },
     ui: {
       confirm: async () => true,
-      select: async (title) => {
+      select: async (title, options) => {
         prompts.push(title);
+        offeredOptions.push(options);
         return choices.shift();
       },
       notify: (message) => {
@@ -78,6 +80,7 @@ function fixture() {
     ctx,
     choices,
     prompts,
+    offeredOptions,
     entries,
     notifications,
     check: (command: string) => check({ command }, ctx),
@@ -179,8 +182,8 @@ describe("directory access", () => {
       await f.command(`revoke "${f.outside}"`);
       f.reload();
       f.ctx.hasUI = false;
-      expect((await f.check(`rg needle "${f.outside}"`)).deny).toBe(true);
-      expect((await f.check(`rg needle "${f.third}"`)).deny).toBe(false);
+      expect((await f.check(`cd "${f.outside}" && ls`)).deny).toBe(true);
+      expect((await f.check(`cd "${f.third}" && ls`)).deny).toBe(false);
     } finally {
       f.dispose();
     }
@@ -193,14 +196,14 @@ describe("directory access", () => {
       rmdirSync(f.outside);
       symlinkSync(f.third, f.outside);
       f.ctx.hasUI = false;
-      expect((await f.check(`rg needle "${f.outside}"`)).deny).toBe(true);
+      expect((await f.check(`cd "${f.outside}" && ls`)).deny).toBe(true);
       f.ctx.hasUI = true;
       await f.command(`revoke ${scope}"${f.outside}"`);
       unlinkSync(f.outside);
       mkdirSync(f.outside);
       f.reload();
       f.ctx.hasUI = false;
-      expect((await f.check(`rg needle "${f.outside}"`)).deny).toBe(true);
+      expect((await f.check(`cd "${f.outside}" && ls`)).deny).toBe(true);
     } finally {
       if (statSync(f.outside).isDirectory() && realpathSync(f.outside) !== f.outside) {
         unlinkSync(f.outside);
@@ -214,12 +217,12 @@ describe("directory access", () => {
     const f = fixture();
     try {
       f.choices.push("Allow once", "Deny");
-      expect((await f.check(`rg needle "${f.outside}" "${f.third}"`)).deny).toBe(true);
+      expect((await f.check(`cd "${f.outside}" && cd "${f.third}" && ls`)).deny).toBe(true);
       expect(f.prompts).toHaveLength(2);
       expect(f.entries).toHaveLength(0);
       f.choices.push("Allow once");
-      expect((await f.check(`rg needle "${f.outside}"`)).deny).toBe(false);
-      expect((await f.check(`rg needle "${f.outside}"`)).deny).toBe(true);
+      expect((await f.check(`cd "${f.outside}" && ls`)).deny).toBe(false);
+      expect((await f.check(`cd "${f.outside}" && ls`)).deny).toBe(true);
       expect(f.prompts).toHaveLength(4);
     } finally {
       f.dispose();
@@ -230,16 +233,46 @@ describe("directory access", () => {
     const f = fixture();
     try {
       f.choices.push("Allow for this session");
-      expect((await f.check(`grep -r needle "${f.outside}"`)).deny).toBe(false);
+      expect((await f.check(`cd "${f.outside}" && ls`)).deny).toBe(false);
       f.reload();
-      expect((await f.check(`rg -f "${f.outside}/patterns" .`)).deny).toBe(false);
-      expect((await f.check(`rg needle "${f.outside}/*"`)).deny).toBe(true);
+      expect((await f.check(`cd "${f.outside}" && rg needle .`)).deny).toBe(false);
+      expect((await f.check(`cd "${f.outside}/*" && ls`)).deny).toBe(true);
       expect((await f.check(`cd "${f.outside}"`)).deny).toBe(true);
       expect(f.prompts).toHaveLength(1);
       const destructive = `cd "${f.outside}" && rm important`;
       expect((await f.check(destructive)).deny).toBe(false);
       expect(localDestructiveTargetDecision(destructive).deny).toBe(true);
     } finally {
+      f.dispose();
+    }
+  });
+
+  test("interactive prompt snaps to Git repo root, supports Allow permanently, and omits permanent allow for sensitive paths", async () => {
+    const f = fixture();
+    const repoGit = join(f.outside, ".git");
+    const subA = join(f.outside, "src");
+    const subB = join(f.outside, "docs");
+    mkdirSync(repoGit);
+    mkdirSync(subA);
+    mkdirSync(subB);
+    try {
+      f.choices.push("Allow permanently");
+      expect((await f.check(`cd "${subA}" && ls`)).deny).toBe(false);
+      expect(f.prompts[0]).toContain(`Allow directory access to ${f.outside}?`);
+      expect(f.offeredOptions[0]).toContain("Allow permanently");
+      expect(readAccessRoots(f.file)).toEqual([f.outside]);
+      // Sibling subdirectory inside the same repo needs no second prompt.
+      expect((await f.check(`cd "${subB}" && ls`)).deny).toBe(false);
+      expect(f.prompts).toHaveLength(1);
+
+      // Sensitive directory omits "Allow permanently".
+      f.choices.push("Deny");
+      expect((await f.check("rg needle /etc/hosts")).deny).toBe(true);
+      expect(f.offeredOptions[1]).not.toContain("Allow permanently");
+    } finally {
+      rmdirSync(subA);
+      rmdirSync(subB);
+      rmdirSync(repoGit);
       f.dispose();
     }
   });
@@ -251,13 +284,13 @@ describe("directory access", () => {
       expect(statSync(f.file).mode & 0o777).toBe(0o600);
       f.switchSession();
       f.ctx.hasUI = false;
-      expect((await f.check(`rg needle "${f.outside}"`)).deny).toBe(false);
+      expect((await f.check(`cd "${f.outside}" && ls`)).deny).toBe(false);
       updateAccessRoots(f.file, f.third, true);
-      expect((await f.check(`rg needle "${f.third}"`)).deny).toBe(false);
+      expect((await f.check(`cd "${f.third}" && ls`)).deny).toBe(false);
       f.ctx.hasUI = true;
       await f.command(`revoke --permanent "${f.outside}"`);
       f.ctx.hasUI = false;
-      expect((await f.check(`rg needle "${f.outside}"`)).deny).toBe(true);
+      expect((await f.check(`cd "${f.outside}" && ls`)).deny).toBe(true);
       expect(readAccessRoots(f.file)).toEqual([f.third]);
     } finally {
       f.dispose();
@@ -272,7 +305,7 @@ describe("directory access", () => {
       f.ctx.hasUI = false;
       await f.command(`allow --permanent "${f.outside}"`);
       f.ctx.hasUI = true;
-      expect((await f.check(`rg needle "${f.outside}/missing"`)).deny).toBe(true);
+      expect((await f.check(`cd "${f.outside}/missing" && ls`)).deny).toBe(true);
       expect(f.prompts).toHaveLength(0);
       expect(f.entries).toHaveLength(0);
       expect(existsSync(f.file)).toBe(false);
@@ -284,15 +317,18 @@ describe("directory access", () => {
   test("canonical boundaries reject siblings and symlink escapes, including missing descendants", async () => {
     const f = fixture();
     const link = join(f.outside, "escape");
+    const sub = join(f.outside, "sub");
+    mkdirSync(sub);
     symlinkSync(f.third, link);
     try {
-      const decide = (path: string) => localBashIntegrityDecision({ command: `rg needle "${path}"` }, f.cwd, [f.outside]);
-      expect(decide(join(f.outside, "missing")).deny).toBe(false);
+      const decide = (path: string) => localBashIntegrityDecision({ command: `cd "${path}" && ls` }, f.cwd, [f.outside]);
+      expect(decide(sub).deny).toBe(false);
       expect(decide(`${f.outside}-sibling`).deny).toBe(true);
       expect(decide(link).deny).toBe(true);
       expect(decide(join(link, "missing")).deny).toBe(true);
     } finally {
       unlinkSync(link);
+      rmdirSync(sub);
       f.dispose();
     }
   });

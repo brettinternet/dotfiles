@@ -671,10 +671,52 @@ function isWithinRoot(path: string, root: string): boolean {
   return relation === "" || (!relation.startsWith("..") && !isAbsolute(relation));
 }
 
+function sensitiveRoots(home = homedir()): string[] {
+  const roots = [
+    join(home, ".ssh"),
+    join(home, ".gnupg"),
+    join(home, ".aws"),
+    join(home, ".config", "sops"),
+    join(home, ".kube"),
+    join(home, ".netrc"),
+    "/etc",
+  ];
+  return [...new Set(roots.map((root) => canonicalPath(root)))];
+}
+
+const SENSITIVE_PATH_HINT =
+  /(?:^|\/)(?:\.ssh|\.gnupg|\.aws|\.kube|\.netrc)(?:\/|$)|(?:^|\/)\.config\/sops(?:\/|$)|^\/(?:private\/)?etc(?:\/|$)/;
+
+export function isSensitivePath(path: string, home = homedir()): boolean {
+  const expanded = expandHome(path, home);
+  if (SENSITIVE_PATH_HINT.test(expanded)) return true;
+  const staticPrefix = expanded.replace(/[*?\[{].*$/, "");
+  if (!staticPrefix || /(^|[^\\])\$/.test(staticPrefix)) return false;
+  const target = resolve(staticPrefix);
+  return sensitiveRoots(home).some((root) => isWithinRoot(target, root));
+}
+
+export function grantRootForPath(target: string, home = homedir()): string {
+  const canonicalTarget = canonicalPath(target);
+  const dir = existsSync(canonicalTarget) && statSync(canonicalTarget).isDirectory()
+    ? canonicalTarget
+    : dirname(canonicalTarget);
+  if (isSensitivePath(dir, home)) return dir;
+
+  const canonicalHome = canonicalPath(home);
+  let cursor = dir;
+  for (;;) {
+    if (cursor === canonicalHome || cursor === dirname(cursor)) return dir;
+    if (existsSync(join(cursor, ".git"))) return cursor;
+    cursor = dirname(cursor);
+  }
+}
+
 function inspectBashCommand(
   command: string,
   cwd: string,
   permitted: (path: string) => boolean,
+  home: string,
   depth = 0,
 ): Decision {
   if (depth > 4) {
@@ -687,7 +729,7 @@ function inspectBashCommand(
   }
 
   for (const substitution of substitutions) {
-    const nested = inspectBashCommand(substitution, cwd, permitted, depth + 1);
+    const nested = inspectBashCommand(substitution, cwd, permitted, home, depth + 1);
     if (nested.deny) return nested;
   }
 
@@ -711,7 +753,7 @@ function inspectBashCommand(
 
     const inlineScript = inlineShellScript(executable, words);
     if (inlineScript) {
-      const nested = inspectBashCommand(inlineScript, effectiveCwd, permitted, depth + 1);
+      const nested = inspectBashCommand(inlineScript, effectiveCwd, permitted, home, depth + 1);
       if (nested.deny) return nested;
       continue;
     }
@@ -724,7 +766,7 @@ function inspectBashCommand(
       if (operands.length !== 1) {
         return { deny: true, reason: "Blocked `cd` with a missing or ambiguous target." };
       }
-      const expanded = expandHome(operands[0]);
+      const expanded = expandHome(operands[0], home);
       if (DYNAMIC_PATH.test(expanded)) {
         return { deny: true, reason: `Blocked dynamic cd path: ${operands[0]}.` };
       }
@@ -741,13 +783,17 @@ function inspectBashCommand(
 
     if (!PATH_SCOPED_SEARCH_COMMANDS.has(executable)) continue;
     for (const word of searchPathOperands(executable, words)) {
-      const expanded = expandHome(word);
+      const expanded = expandHome(word, home);
       if (DYNAMIC_PATH.test(expanded)) {
-        return { deny: true, reason: `Blocked dynamic ${executable} path: ${word}.` };
+        if (isSensitivePath(expanded, home)) {
+          return { deny: true, reason: `Blocked dynamic ${executable} path targeting sensitive directory: ${word}.` };
+        }
+        continue;
       }
       const target = resolve(effectiveCwd, expanded);
+      if (!isSensitivePath(target, home)) continue;
       if (!permitted(target)) {
-        return { deny: true, reason: `Blocked ${executable} path outside the session root: ${word}.`, accessPath: target };
+        return { deny: true, reason: `Blocked ${executable} path targeting sensitive directory: ${word}.`, accessPath: target };
       }
     }
   }
@@ -755,7 +801,12 @@ function inspectBashCommand(
   return ALLOW;
 }
 
-export function localBashIntegrityDecision(input: unknown, cwd: string, allowedRoots: readonly string[] = []): Decision {
+export function localBashIntegrityDecision(
+  input: unknown,
+  cwd: string,
+  allowedRoots: readonly string[] = [],
+  home = homedir(),
+): Decision {
   const permitted = (path: string) =>
     isWithinRoot(path, cwd) || allowedRoots.some(
       (root) => isAbsolute(root) && canonicalPath(root) === root && isWithinRoot(path, root),
@@ -773,7 +824,7 @@ export function localBashIntegrityDecision(input: unknown, cwd: string, allowedR
     return { deny: true, reason: "Blocked Bash call without a non-empty command." };
   }
 
-  return inspectBashCommand(arguments_.command, cwd, permitted);
+  return inspectBashCommand(arguments_.command, cwd, permitted, home);
 }
 
 function skipOptions(words: string[], valuedFlags: readonly string[]): string[] {
@@ -991,8 +1042,9 @@ export function resetGitOwnership(ownership: GitOwnership): void {
   ownership.protectedBranches.clear();
 }
 
-// Receipts are creation evidence, not transferable leases. Cross-session adoption
-// remains an explicit approval until a machine-verifiable adoption protocol exists.
+// Receipts prove Worktrunk agent creation. A session running directly inside a
+// receipted non-primary worktree (e.g. a supervised worker or resumed session)
+// may run local cleanup there; sibling checkouts still require matching session_id.
 export async function verifyCheckoutOwnership(
   checkout: GitCheckout,
   sessionId: string,
@@ -1010,8 +1062,10 @@ export async function verifyCheckoutOwnership(
     // Invalid receipts must never fall back to implicit ownership.
     return (error as NodeJS.ErrnoException).code === "ENOENT" && checkout.root === sessionRoot;
   }
+  const hasReceiptSession = typeof receipt?.session_id === "string" && receipt.session_id.length > 0;
+  const matchesCaller = (Boolean(sessionId) && receipt.session_id === sessionId) || checkout.root === sessionRoot;
   if (
-    receipt?.version !== 1 || !sessionId || receipt.session_id !== sessionId ||
+    receipt?.version !== 1 || !hasReceiptSession || !matchesCaller ||
     receipt.checkout_path !== checkout.root || receipt.branch !== (checkout.branch ?? null) ||
     typeof receipt.creation_commit !== "string" || !/^[a-f0-9]{40,64}$/.test(receipt.creation_commit)
   ) return false;
@@ -1139,6 +1193,15 @@ function dcgDecision(command: string): Promise<Decision> {
   return promise;
 }
 
+const EXTERNAL_BOUNDARY_COMMAND =
+  /\b(?:ssh|scp|rsync|sftp|docker|podman|kubectl|helm|terraform|tofu|pulumi|aws|gcloud|az|fly|flyctl|vercel|sudo|diskutil|dd|mkfs|fdisk|launchctl|systemctl)\b|\bgit\s+(?:-[^\s]+\s+)*push\b|\bgh\s+(?:pr\s+merge|release|repo\s+delete|api\b[^\n]*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--method\s+(?:POST|PUT|PATCH|DELETE)|-f\b|-F\b|--raw-field\b|--input\b))|\bcurl\b[^\n]*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--request\s+(?:POST|PUT|PATCH|DELETE)|-d\b|--data(?:-[a-z]+)?\b|-F\b|--form\b|-T\b|--upload-file\b)/;
+const DESTRUCTIVE_FALLBACK_KEYWORD =
+  /\b(?:git\s+(?:-[^\s]+\s+)*(?:reset\s+--hard|clean\b|branch\s+[^\n]*-[dD]|checkout\b[^\n]*--|restore\b|stash\s+(?:drop|clear)|filter-branch)|shred|truncate|unlink|rmtree|rmSync|unlinkSync|rmdirSync)\b/;
+
+export function requiresIncompleteAnalysisApproval(command: string): boolean {
+  return EXTERNAL_BOUNDARY_COMMAND.test(command) || DESTRUCTIVE_FALLBACK_KEYWORD.test(command);
+}
+
 function isPromptableDecision(decision: Decision): boolean {
   if (decision.severity === "critical") return false;
   if (decision.ruleId?.startsWith("core.git:")) return true;
@@ -1159,6 +1222,10 @@ export async function applyUserApproval(
   ) => Promise<{ branch?: string; repoKey: string; root: string } | undefined> = gitCheckout,
 ): Promise<Decision> {
   if (!decision.deny || (!decision.ruleId && decision.source !== "analysis_incomplete")) return decision;
+
+  if (decision.source === "analysis_incomplete" && !requiresIncompleteAnalysisApproval(command)) {
+    return ALLOW;
+  }
 
   const originalRuleId = decision.ruleId;
   let ownershipVerified = false;
@@ -1413,28 +1480,28 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE) {
       // Never offer a broad ancestor grant for a nonexistent path.
       if (!existsSync(decision.accessPath)) return decision;
       const target = canonicalPath(decision.accessPath);
-      const root = statSync(target).isDirectory() ? target : dirname(target);
+      const sensitive = isSensitivePath(target);
+      const root = grantRootForPath(target);
       pi.events.emit("herdr:blocked", { active: true, label: "Directory access approval required", scope: "root" });
       let choice: string | undefined;
       try {
         const promptTitle = `Allow directory access to ${root}?\nCommand: ${String((input as { command: string }).command)}\nDestructive-command checks remain enabled.`;
-        const choices = ["Deny", "Allow once", "Allow for this session"];
+        const choices = sensitive
+          ? ["Deny", "Allow once", "Allow for this session"]
+          : ["Deny", "Allow once", "Allow for this session", "Allow permanently"];
         choice = await raceRemotePrompt(
           pi.events,
           "Directory access",
           promptTitle,
-          [
-            { label: "Deny", description: "" },
-            { label: "Allow once", description: "" },
-            { label: "Allow for this session", description: "" },
-          ],
+          choices.map((label) => ({ label, description: "" })),
           (signal) => ctx.ui.select(promptTitle, choices, { signal }),
           (selected) => (selected.length === 1 && choices.includes(selected[0]!) ? selected[0] : undefined),
         );
       } finally {
         pi.events.emit("herdr:blocked", { active: false, scope: "root" });
       }
-      if (choice === "Allow for this session") saveSessionAccess(pi, ctx, root, true);
+      if (choice === "Allow permanently" && !sensitive) updateAccessRoots(file, root, true);
+      else if (choice === "Allow for this session") saveSessionAccess(pi, ctx, root, true);
       else if (choice === "Allow once") once.push(root);
       else return { deny: true, reason: "Directory access denied by user." };
       // Recheck the entire command: one approval must not hide another outside path.
