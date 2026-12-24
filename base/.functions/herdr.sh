@@ -2,7 +2,7 @@
 
 alias hct='hc-tui'
 
-sudo() {
+_herdr_sudo() {
   if [ -n "${HC_TERMINAL_ID:-}" ] && [ -z "${BUSY_ACTIVE:-}" ] && command -v busy >/dev/null 2>&1; then
     local arg target="" skip_next=0
     for arg in "$@"; do
@@ -45,3 +45,5 @@ sudo() {
 
   command sudo "$@"
 }
+
+alias sudo='_herdr_sudo '
