@@ -396,7 +396,7 @@ export default class MinimalSide extends View {
               )
                 .size(10)
                 .flex_none()
-                .text_color(t.ansi12),
+                .text_color(t.ansi6),
             )
             .child(
               div()
@@ -405,7 +405,7 @@ export default class MinimalSide extends View {
                 .truncate()
                 .text_size(10.5)
                 .font_medium()
-                .text_color(hasActive ? t.accent : t.ansi12)
+                .text_color(hasActive ? t.accent : t.ansi6)
                 .child(machine || "local"),
             )
             .when(Boolean(urgent), (el) => el.child(statusMark(urgent, t)))
