@@ -208,6 +208,7 @@ export default class MinimalTabs extends View {
   init(_props, cx) {
     this.scroll = ScrollHandle.new();
     this.pressed = null;
+    this.over = null;
     this.handle = cx.focus_handle();
     this.prefixActive = false;
     this.prefixToken = 0;
@@ -305,6 +306,32 @@ export default class MinimalTabs extends View {
     this.runPrefixAction(stroke, cx);
   }
 
+  cancelDrag(cx) {
+    if (this.pressed === null && this.over === null) return;
+    this.pressed = null;
+    this.over = null;
+    cx.notify();
+  }
+
+  finishDrag(cx) {
+    const from = this.pressed;
+    const over = this.over;
+    if (from === null) return;
+    this.pressed = null;
+    this.over = null;
+    const space = spaces().find((s) => s.active);
+    const tabs = (space?.tabs ?? []).filter((tab) => !tab.settled);
+    if (over && over !== from && tabs.some((item) => item.id === from)) {
+      const targetIdx = tabs.findIndex((item) => item.id === over);
+      if (targetIdx !== -1) {
+        run("tab.move", { id: from, index: targetIdx + 1 });
+      }
+    } else if (over === from && tabs.some((item) => item.id === from)) {
+      run("tab.select", { id: from });
+    }
+    cx.notify();
+  }
+
   render() {
     const t = theme();
     if (props()?.spacer) {
@@ -330,6 +357,12 @@ export default class MinimalTabs extends View {
         : 0;
 
     const hasMultipleTabs = tabs.length > 1;
+    const fromIndex =
+      this.pressed === null
+        ? -1
+        : tabs.findIndex((item) => item.id === this.pressed);
+    const dragging =
+      this.pressed !== null && this.over !== null && this.over !== this.pressed;
 
     return h_flex()
       .id("minimal-tabs")
@@ -342,8 +375,24 @@ export default class MinimalTabs extends View {
       .items_center()
       .bg(hasMultipleTabs ? t.chrome : t.background)
       .when(hasMultipleTabs, (el) => el.border_b_1().border_color(t.border))
-      .on_mouse_up("left", () => {
-        this.pressed = null;
+      .when(dragging, (el) => el.cursor_grabbing())
+      .on_window_mouse_move((e, cx) => {
+        if (this.pressed === null) return;
+        if (e.pressed_button !== "left") {
+          this.cancelDrag(cx);
+          return;
+        }
+        const y = e.local_position?.y;
+        const height = e.bounds?.height ?? 32;
+        if (typeof y === "number" && (y < -24 || y > height + 24)) {
+          if (this.over !== null) {
+            this.over = null;
+            cx.notify();
+          }
+        }
+      })
+      .on_window_mouse_up("left", (_e, cx) => {
+        this.finishDrag(cx);
       })
       .on_scroll_wheel((e) => {
         if (e.delta_lines?.y) {
@@ -378,10 +427,32 @@ export default class MinimalTabs extends View {
                   .rounded(5)
                   .items_center()
                   .flex_none()
-                  .cursor_pointer()
+                  .when(dragging, (el) => el.cursor_grabbing())
+                  .when(!dragging, (el) => el.cursor_pointer())
                   .text_size(12)
                   .bg(tab.active ? t.selected : "#00000000")
                   .text_color(tab.active ? t.accent : t.dim)
+                  .when(this.pressed === tab.id && this.over !== tab.id, (el) =>
+                    el.opacity(0.5),
+                  )
+                  .when(
+                    this.pressed !== null &&
+                      this.over === tab.id &&
+                      this.pressed !== tab.id &&
+                      fromIndex >= 0,
+                    (el) =>
+                      el.child(
+                        div()
+                          .absolute()
+                          .top(3)
+                          .bottom(3)
+                          .w(2)
+                          .rounded(1)
+                          .bg(t.accent)
+                          .when(fromIndex < idx, (line) => line.right(0))
+                          .when(fromIndex > idx, (line) => line.left(0)),
+                      ),
+                  )
                   .hover((s) =>
                     s
                       .bg(tab.active ? t.selected : t.hover)
@@ -389,22 +460,19 @@ export default class MinimalTabs extends View {
                   )
                   .on_mouse_down("left", (e, cx) => {
                     cx.stop_propagation();
-                    this.pressed = tab.id;
                     if (e.click_count === 2) {
+                      this.cancelDrag(cx);
                       run("tab.rename", { id: tab.id });
+                      return;
                     }
+                    this.pressed = tab.id;
+                    this.over = tab.id;
                   })
-                  .on_mouse_up("left", () => {
-                    const from = this.pressed;
-                    this.pressed = null;
-                    if (
-                      from &&
-                      from !== tab.id &&
-                      tabs.some((item) => item.id === from)
-                    ) {
-                      run("tab.move", { id: from, index: idx + 1 });
-                    } else {
-                      run("tab.select", { id: tab.id });
+                  .on_mouse_move((_e, cx) => {
+                    if (this.pressed === null) return;
+                    if (this.over !== tab.id) {
+                      this.over = tab.id;
+                      cx.notify();
                     }
                   })
                   .on_mouse_down("right", (_e, cx) => {
