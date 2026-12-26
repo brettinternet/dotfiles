@@ -51,6 +51,30 @@
       "words": "pane equalize balance resize split"
     },
     {
+      "title": "Rotate pane with left neighbor",
+      "command": "pane-actions.rotate-left",
+      "group": "Panes",
+      "words": "pane rotate orientation split horizontal vertical stack left"
+    },
+    {
+      "title": "Rotate pane with right neighbor",
+      "command": "pane-actions.rotate-right",
+      "group": "Panes",
+      "words": "pane rotate orientation split horizontal vertical stack right"
+    },
+    {
+      "title": "Rotate pane with upper neighbor",
+      "command": "pane-actions.rotate-up",
+      "group": "Panes",
+      "words": "pane rotate orientation split horizontal vertical stack up"
+    },
+    {
+      "title": "Rotate pane with lower neighbor",
+      "command": "pane-actions.rotate-down",
+      "group": "Panes",
+      "words": "pane rotate orientation split horizontal vertical stack down"
+    },
+    {
       "title": "Close pane",
       "command": "pane-actions.close-pane",
       "group": "Panes",

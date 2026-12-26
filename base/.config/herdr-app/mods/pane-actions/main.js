@@ -1,4 +1,5 @@
 import { View, div } from "gpui-kit";
+import { rotateTabTree } from "./rotate.js";
 import {
   appHome,
   checking,
@@ -281,6 +282,13 @@ export default class PaneActions extends View {
         await this.equalizePanes(cx);
         break;
       }
+      case "rotate-left":
+      case "rotate-right":
+      case "rotate-up":
+      case "rotate-down": {
+        await this.rotatePane(command.slice("rotate-".length));
+        break;
+      }
       case "last-pane": {
         await this.focusLastPane();
         break;
@@ -479,12 +487,9 @@ export default class PaneActions extends View {
     run("mod.open", { name: "pane-mover" });
   }
 
-  async readTabTree(tabId, machine) {
+  async hcRpc(method, params) {
     try {
-      const params = machine
-        ? { name: "herdr-app", on: machine }
-        : { name: "herdr-app" };
-      const req = JSON.stringify({ id: "eq", method: "doc.get", params });
+      const req = JSON.stringify({ id: "pa", method, params });
       const res = await exec("sh", [
         "-c",
         'PATH="$2/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; export PATH; printf "%s\\n" "$1" | hc connect',
@@ -495,15 +500,91 @@ export default class PaneActions extends View {
       if (res.code !== 0) return null;
       const line = res.stdout.trim().split("\n")[0];
       if (!line) return null;
-      const doc = JSON.parse(line)?.result?.value;
-      const targetId = localId(tabId, machine);
-      for (const space of doc?.spaces ?? []) {
-        for (const tab of space.tabs ?? []) {
-          if (tab.id === targetId) return tab.root ?? null;
-        }
+      return JSON.parse(line);
+    } catch {
+      return null;
+    }
+  }
+
+  async readTabTree(tabId, machine) {
+    const params = machine
+      ? { name: "herdr-app", on: machine }
+      : { name: "herdr-app" };
+    const doc = (await this.hcRpc("doc.get", params))?.result?.value;
+    const targetId = localId(tabId, machine);
+    for (const space of doc?.spaces ?? []) {
+      for (const tab of space.tabs ?? []) {
+        if (tab.id === targetId) return tab.root ?? null;
       }
-    } catch {}
+    }
     return null;
+  }
+
+  async rotatePane(direction) {
+    this.trackFocus();
+    const f = focused();
+    const active = spaces().find((s) => s.active);
+    const visibleTabs = (active?.tabs ?? []).filter((t) => !t.settled);
+    const tab =
+      visibleTabs.find((t) => t.id === f?.tab) ??
+      visibleTabs.find((t) => t.active) ??
+      null;
+    if (!tab || tab.zoomed) return;
+
+    const tabPanes = panes().filter((p) => p.tab === tab.id);
+    if (tabPanes.length < 2) return;
+
+    const paneId =
+      (f?.pane && tabPanes.some((p) => p.pane === f.pane) ? f.pane : null) ??
+      tabPanes.find((p) => p.focused)?.pane ??
+      (this.lastFocused?.tab === tab.id &&
+      tabPanes.some((p) => p.pane === this.lastFocused.pane)
+        ? this.lastFocused.pane
+        : null);
+    if (!paneId) return;
+
+    const space =
+      spaces().find((s) => s.tabs.some((t) => t.id === tab.id)) ?? active;
+    const machine = space?.machine ?? null;
+    const baseParams = machine
+      ? { name: "herdr-app", on: machine }
+      : { name: "herdr-app" };
+    const targetTabId = localId(tab.id, machine);
+    const targetPaneId = localId(paneId, machine);
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const getRes = await this.hcRpc("doc.get", baseParams);
+      const doc = getRes?.result?.value;
+      const version = getRes?.result?.version;
+      if (!doc || typeof version !== "number") return;
+
+      let targetTab = null;
+      for (const s of doc.spaces ?? []) {
+        for (const t of s.tabs ?? []) {
+          if (t.id === targetTabId) {
+            targetTab = t;
+            break;
+          }
+        }
+        if (targetTab) break;
+      }
+      if (!targetTab?.root) return;
+
+      const nextRoot = rotateTabTree(targetTab.root, targetPaneId, direction);
+      if (!nextRoot) return;
+
+      targetTab.root = nextRoot;
+      const setRes = await this.hcRpc("doc.set", {
+        ...baseParams,
+        value: doc,
+        version,
+      });
+      if (setRes?.result) {
+        run("pane.focus", { pane: paneId });
+        return;
+      }
+      if (setRes?.error?.data?.kind !== "conflict") return;
+    }
   }
 
   async readWindowSize() {
