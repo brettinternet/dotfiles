@@ -119,6 +119,7 @@ const PREFIX_ACTIONS = {
   "shift-9": ["space.select", { index: 9 }],
   "shift-0": ["pane-actions.focus-last-space"],
   "`": ["pane-actions.last-pane"],
+  "ctrl-`": ["pane-actions.last-pane"],
   "shift-`": ["last-workspace.toggle"],
   "shift-left": ["pane.swap", { direction: "left" }],
   "shift-right": ["pane.swap", { direction: "right" }],
@@ -274,7 +275,8 @@ export default class MinimalTabs extends View {
   runPrefixAction(stroke, cx) {
     const action = PREFIX_ACTIONS[stroke];
     const target = this.returnTerminal;
-    this.exitPrefix(cx, true);
+    const restoreFocus = !action || action[0] !== "pane-actions.last-pane";
+    this.exitPrefix(cx, restoreFocus);
     if (action) {
       const [cmd, args] = action;
       const merged =

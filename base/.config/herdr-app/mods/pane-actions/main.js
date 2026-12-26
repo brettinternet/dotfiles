@@ -42,6 +42,18 @@ function edgeLeaf(node, direction) {
   return edgeLeaf(children[0], direction);
 }
 
+const MAX_HISTORY = 32;
+
+function pushHistory(map, key, value) {
+  if (!key || !value) return;
+  const stack = map.get(key) ?? [];
+  if (stack[stack.length - 1] === value) return;
+  const next = stack.filter((item) => item !== value);
+  next.push(value);
+  if (next.length > MAX_HISTORY) next.splice(0, next.length - MAX_HISTORY);
+  map.set(key, next);
+}
+
 const POPUPS = {
   "popup-shell": {
     key: "popup-shell",
@@ -68,7 +80,9 @@ const POPUPS = {
 
 export default class PaneActions extends View {
   init(_props, cx) {
-    this.tabFocus = new Map();
+    this.paneHistoryByTab = new Map();
+    this.tabHistoryBySpace = new Map();
+    this.lastFocused = null;
     this.pendingSwap = null;
     this.lastActiveSpace = null;
     this.lastSpacesByMachine = new Map();
@@ -82,13 +96,21 @@ export default class PaneActions extends View {
   }
 
   trackFocus() {
+    if (checking()) return;
+    const allPanes = panes();
+    const tabOfPane = new Map(allPanes.map((p) => [p.pane, p.tab]));
+    for (const [tabId, stack] of this.paneHistoryByTab.entries()) {
+      const pruned = stack.filter((id) => tabOfPane.get(id) === tabId);
+      if (pruned.length === 0) {
+        this.paneHistoryByTab.delete(tabId);
+      } else if (pruned.length !== stack.length) {
+        this.paneHistoryByTab.set(tabId, pruned);
+      }
+    }
     const f = focused();
-    if (!f?.tab || !f?.pane) return;
-    const entry = this.tabFocus.get(f.tab) ?? { current: null, previous: null };
-    if (entry.current !== f.pane) {
-      entry.previous = entry.current;
-      entry.current = f.pane;
-      this.tabFocus.set(f.tab, entry);
+    if (f?.tab && f?.pane && tabOfPane.get(f.pane) === f.tab) {
+      pushHistory(this.paneHistoryByTab, f.tab, f.pane);
+      this.lastFocused = { tab: f.tab, pane: f.pane };
     }
   }
 
@@ -130,6 +152,26 @@ export default class PaneActions extends View {
     this.lastActiveSpace = active
       ? { id: active.id, machine: active.machine ?? "" }
       : null;
+
+    for (const spaceId of this.tabHistoryBySpace.keys()) {
+      if (!ids.has(spaceId)) this.tabHistoryBySpace.delete(spaceId);
+    }
+    if (active) {
+      const visibleTabs = (active.tabs ?? []).filter((t) => !t.settled);
+      const visibleIds = new Set(visibleTabs.map((t) => t.id));
+      const existing = this.tabHistoryBySpace.get(active.id);
+      if (existing) {
+        const pruned = existing.filter((id) => visibleIds.has(id));
+        if (pruned.length === 0) this.tabHistoryBySpace.delete(active.id);
+        else if (pruned.length !== existing.length) {
+          this.tabHistoryBySpace.set(active.id, pruned);
+        }
+      }
+      const activeTab = visibleTabs.find((t) => t.active);
+      if (activeTab) {
+        pushHistory(this.tabHistoryBySpace, active.id, activeTab.id);
+      }
+    }
   }
 
   completePendingSwap() {
@@ -240,27 +282,7 @@ export default class PaneActions extends View {
         break;
       }
       case "last-pane": {
-        this.trackFocus();
-        const f = focused();
-        const active = spaces().find((s) => s.active);
-        const tabId =
-          f?.tab ??
-          (active?.tabs ?? []).find((t) => !t.settled && t.active)?.id;
-        if (!tabId) break;
-        const tabPanes = panes().filter((p) => p.tab === tabId);
-        if (tabPanes.length < 2) break;
-        const entry = this.tabFocus.get(tabId);
-        const currentPane =
-          f?.pane ?? tabPanes.find((p) => p.focused)?.pane ?? entry?.current;
-        let target = entry?.previous;
-        if (
-          !target ||
-          target === currentPane ||
-          !tabPanes.some((p) => p.pane === target)
-        ) {
-          target = tabPanes.find((p) => p.pane !== currentPane)?.pane ?? null;
-        }
-        if (target) run("pane.focus", { pane: target });
+        await this.focusLastPane();
         break;
       }
       case "split-before-down":
@@ -294,6 +316,102 @@ export default class PaneActions extends View {
         if (spec) await this.openPopup(spec);
         break;
       }
+    }
+  }
+
+  async readViewTabBefore(tabId) {
+    try {
+      const raw = await readTextFile(`${appHome()}/view.json`);
+      if (!raw) return [];
+      const before = JSON.parse(raw)?.tabs?.[tabId]?.before;
+      return Array.isArray(before) ? before : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async focusLastPane() {
+    this.trackFocus();
+    this.trackSpaces();
+    const f = focused();
+    const active = spaces().find((s) => s.active);
+    const visibleTabs = (active?.tabs ?? []).filter((t) => !t.settled);
+    const tabId =
+      f?.tab ?? visibleTabs.find((t) => t.active)?.id ?? null;
+    if (!tabId) return;
+
+    const tabPanes = panes().filter((p) => p.tab === tabId);
+    const paneIds = new Set(tabPanes.map((p) => p.pane));
+    const stack = (this.paneHistoryByTab.get(tabId) ?? []).filter((id) =>
+      paneIds.has(id),
+    );
+    const currentPane =
+      (f?.pane && paneIds.has(f.pane) ? f.pane : null) ??
+      tabPanes.find((p) => p.focused)?.pane ??
+      (this.lastFocused?.tab === tabId && paneIds.has(this.lastFocused.pane)
+        ? this.lastFocused.pane
+        : null) ??
+      stack[stack.length - 1] ??
+      tabPanes[0]?.pane ??
+      null;
+
+    if (tabPanes.length < 2) {
+      if (active && visibleTabs.length >= 2) {
+        const visibleTabIds = new Set(visibleTabs.map((t) => t.id));
+        const tabStack = (this.tabHistoryBySpace.get(active.id) ?? []).filter(
+          (id) => visibleTabIds.has(id),
+        );
+        let targetTab = null;
+        for (let i = tabStack.length - 1; i >= 0; i--) {
+          if (tabStack[i] !== tabId) {
+            targetTab = tabStack[i];
+            break;
+          }
+        }
+        if (!targetTab) {
+          targetTab = visibleTabs.find((t) => t.id !== tabId)?.id ?? null;
+        }
+        if (targetTab) {
+          pushHistory(this.tabHistoryBySpace, active.id, tabId);
+          pushHistory(this.tabHistoryBySpace, active.id, targetTab);
+          run("tab.select", { id: targetTab });
+          return;
+        }
+      }
+      if (currentPane) run("pane.focus", { pane: currentPane });
+      return;
+    }
+
+    let target = null;
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (stack[i] !== currentPane) {
+        target = stack[i];
+        break;
+      }
+    }
+
+    if (!target) {
+      const persisted = await this.readViewTabBefore(tabId);
+      for (let i = persisted.length - 1; i >= 0; i--) {
+        const candidate = persisted[i];
+        if (candidate !== currentPane && paneIds.has(candidate)) {
+          target = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!target) {
+      target = tabPanes.find((p) => p.pane !== currentPane)?.pane ?? null;
+    }
+
+    if (target) {
+      if (currentPane) pushHistory(this.paneHistoryByTab, tabId, currentPane);
+      pushHistory(this.paneHistoryByTab, tabId, target);
+      this.lastFocused = { tab: tabId, pane: target };
+      run("pane.focus", { pane: target });
+    } else if (currentPane) {
+      run("pane.focus", { pane: currentPane });
     }
   }
 
