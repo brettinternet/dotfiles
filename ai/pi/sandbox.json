@@ -114,7 +114,7 @@
         "~/.local/share/herdr-core",
         "~/.local/state/herdr-core"
       ],
-      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core", "~/.local/share/herdr-core"],
+      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core"],
       "allowEnvVars": []
     },
     "ops": {
@@ -134,7 +134,7 @@
         "~/.local/share/herdr-core",
         "~/.local/state/herdr-core"
       ],
-      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core", "~/.local/share/herdr-core"]
+      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core"]
     }
   }
 }

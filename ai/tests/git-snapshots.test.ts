@@ -400,6 +400,7 @@ describe("Decision F & H: sandboxed.toml and zero-prompt worker mode", () => {
     const accessFile = join(tempDir, "access.json");
     try {
       expect(dcgConfigPathForProfile("worker")).toBeTruthy();
+      expect(dcgConfigPathForProfile("dev")).toBeTruthy();
       expect(dcgConfigPathForProfile("ops")).toBeUndefined();
       expect(dcgConfigPathForProfile("unsandboxed")).toBeUndefined();
 
@@ -446,6 +447,47 @@ describe("Decision F & H: sandboxed.toml and zero-prompt worker mode", () => {
       if (prevProfile === undefined) delete process.env.PI_SANDBOX_PROFILE;
       else process.env.PI_SANDBOX_PROFILE = prevProfile;
       rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("dev profile uses sandboxed.toml, skips outside-root read prompts, and keeps analysis_incomplete guard until Phase 4", async () => {
+    const prevProfile = process.env.PI_SANDBOX_PROFILE;
+    process.env.PI_SANDBOX_PROFILE = "dev";
+    const tempDir = realpathSync(mkdtempSync(join(tmpdir(), "pi-dev-guard-")));
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "pi-dev-outside-")));
+    const accessFile = join(tempDir, "access.json");
+    try {
+      expect(dcgConfigPathForProfile("dev")).toBeTruthy();
+      const harness = noPromptCtx(tempDir, "sess-dev");
+
+      // Decision H: outside-root cd/rg reads do not prompt in dev (kernel allowlist decides).
+      const fakePi = {
+        events: { emit: () => {} },
+        appendEntry: () => {},
+        registerCommand: () => {},
+        on: () => {},
+      };
+      const checkDir = registerDirectoryAccess(
+        fakePi as Parameters<typeof registerDirectoryAccess>[0],
+        accessFile,
+      );
+      const dirDec = await checkDir({ command: `cd "${outside}" && ls` }, harness.ctx);
+      expect(dirDec.deny).toBe(false);
+      expect(harness.prompted).toBe(false);
+
+      // Decision F sequencing guard: dev STILL keeps requiresIncompleteAnalysisApproval active until Phase 4.
+      const inc = await applyUserApproval(
+        { deny: true, reason: "incomplete", source: "analysis_incomplete" },
+        "ssh harambe 'deploy.sh'",
+        harness.ctx,
+      );
+      expect(harness.prompted).toBe(true);
+      expect(inc.deny).toBe(true);
+    } finally {
+      if (prevProfile === undefined) delete process.env.PI_SANDBOX_PROFILE;
+      else process.env.PI_SANDBOX_PROFILE = prevProfile;
+      rmSync(tempDir, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 });

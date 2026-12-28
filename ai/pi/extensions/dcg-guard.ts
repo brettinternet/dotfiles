@@ -224,7 +224,7 @@ const REPO_SANDBOXED_DCG_CONFIG = resolve(
   "../../dcg/sandboxed.toml",
 );
 export function dcgConfigPathForProfile(profile: string, home = homedir()): string | undefined {
-  if (profile !== "worker") return undefined;
+  if (profile !== "worker" && profile !== "dev") return undefined;
   const userPath = join(home, ".config/dcg/sandboxed.toml");
   if (existsSync(userPath)) return userPath;
   if (existsSync(REPO_SANDBOXED_DCG_CONFIG)) return REPO_SANDBOXED_DCG_CONFIG;
@@ -1687,8 +1687,10 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = defaultAccessFi
     for (;;) {
       const decision = localBashIntegrityDecision(input, ctx.cwd, [...readAccessRoots(file), ...sessionAccessRoots(ctx), ...once]);
       if (!decision.deny) return decision;
-      // Decision H: under Ring 0 worker containment, kernel read allowlists decide outside-root reads without prompting.
-      if (decision.accessPath && currentSandboxProfile() === "worker") return ALLOW;
+      // Decision H: under Ring 0 (worker and dev), kernel read allowlists enforce
+      // outside-root reads without prompting; /access grants serve as write roots.
+      const profile = currentSandboxProfile();
+      if (decision.accessPath && (profile === "worker" || profile === "dev")) return ALLOW;
       if (!decision.accessPath || !ctx.hasUI) return decision;
       // Never offer a broad ancestor grant for a nonexistent path.
       if (!existsSync(decision.accessPath)) return decision;
