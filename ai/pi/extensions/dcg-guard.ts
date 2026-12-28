@@ -6,6 +6,17 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  classifySnapshotGitClause,
+  createGitSnapshotsForPlans,
+  formatSnapshotNote,
+  pruneOldSnapshots,
+  SNAPSHOT_GIT_RULES,
+  type SnapshotPlan,
+  type SnapshotRecord,
+} from "./git-snapshots.ts";
 type ApprovalContext = {
   hasUI: boolean;
   ui: { confirm(title: string, message: string, opts?: { signal?: AbortSignal }): Promise<boolean> };
@@ -184,9 +195,20 @@ type ExtensionAPI = {
   on(
     event: "tool_call",
     handler: (
-      event: { toolName: string; input?: Record<string, unknown> },
+      event: { toolCallId?: string; toolName: string; input?: Record<string, unknown> },
       ctx: ToolCallContext,
     ) => Promise<{ block: true; reason: string } | undefined>,
+  ): void;
+  on(
+    event: "tool_result",
+    handler: (
+      event: {
+        toolCallId?: string;
+        toolName: string;
+        content: Array<{ type: string; text?: string }>;
+      },
+      ctx: ToolCallContext,
+    ) => Promise<{ content?: Array<{ type: string; text?: string }> } | undefined>,
   ): void;
 };
 
@@ -196,6 +218,17 @@ const DEFAULT_MISE_DCG = join(
 );
 function dcgBin(): string {
   return process.env.DCG_BIN ?? (existsSync(DEFAULT_MISE_DCG) ? DEFAULT_MISE_DCG : "dcg");
+}
+const REPO_SANDBOXED_DCG_CONFIG = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../dcg/sandboxed.toml",
+);
+export function dcgConfigPathForProfile(profile: string, home = homedir()): string | undefined {
+  if (profile !== "worker") return undefined;
+  const userPath = join(home, ".config/dcg/sandboxed.toml");
+  if (existsSync(userPath)) return userPath;
+  if (existsSync(REPO_SANDBOXED_DCG_CONFIG)) return REPO_SANDBOXED_DCG_CONFIG;
+  return undefined;
 }
 const UNAVAILABLE = { deny: true, reason: "Blocked because the dcg safety guard is unavailable." };
 const ALLOW = { deny: false, reason: "" };
@@ -208,6 +241,7 @@ type Decision = {
   explanation?: string;
   severity?: string;
   accessPath?: string;
+  snapshotRefs?: readonly SnapshotRecord[];
 };
 
 const GIT_COMMAND =
@@ -1229,7 +1263,7 @@ async function refreshGitOwnership(ownership: GitOwnership, cwd: string, session
   }
 }
 
-function dcgDecision(command: string): Promise<Decision> {
+function dcgDecision(command: string, configPath?: string): Promise<Decision> {
   const { promise, resolve } = Promise.withResolvers<Decision>();
   let settled = false;
   const settle = (decision: Decision) => {
@@ -1244,6 +1278,7 @@ function dcgDecision(command: string): Promise<Decision> {
       stdio: ["pipe", "pipe", "ignore"],
       timeout: 30_000,
       killSignal: "SIGKILL",
+      ...(configPath ? { env: { ...process.env, DCG_CONFIG: configPath } } : {}),
     });
   } catch {
     settle(UNAVAILABLE);
@@ -1319,14 +1354,63 @@ export async function applyUserApproval(
     path: string,
   ) => Promise<{ branch?: string; repoKey: string; root: string } | undefined> = gitCheckout,
   telemetryFile?: string,
+  snapshotOptions?: { maxCleanBytes?: number },
 ): Promise<Decision> {
   if (!decision.deny || (!decision.ruleId && decision.source !== "analysis_incomplete")) return decision;
 
-  if (decision.source === "analysis_incomplete" && !requiresIncompleteAnalysisApproval(command)) {
-    return ALLOW;
+  const profile = currentSandboxProfile();
+  if (decision.source === "analysis_incomplete") {
+    // Decision F: skip incomplete-analysis prompting in worker (Ring 0 contains it);
+    // keep requiresIncompleteAnalysisApproval in dev/ops until Phase 4.
+    if (profile === "worker" || !requiresIncompleteAnalysisApproval(command)) {
+      return ALLOW;
+    }
   }
 
   const originalRuleId = decision.ruleId;
+
+  // Decision E: snapshot recoverable destructive Git commands under refs/agent-snapshots/
+  // and allow without prompting, after verifying every non-snapshot clause passes dcg.
+  if (originalRuleId && SNAPSHOT_GIT_RULES.has(originalRuleId) && ctx.cwd && !HEREDOC.test(command)) {
+    const sequence = parseCommandSequence(command, ctx.cwd);
+    if (sequence.valid) {
+      const plans: SnapshotPlan[] = [];
+      const remainder: string[] = [];
+      for (const clause of sequence.clauses) {
+        const git = parseGitCommand(clause.command, clause.cwd);
+        const plan = git ? classifySnapshotGitClause(git) : null;
+        if (plan) plans.push(plan);
+        else remainder.push(clause.command);
+      }
+      if (plans.length > 0 && plans.every((p) => existsSync(p.cwd))) {
+        const remainderDecisions = await Promise.all(remainder.map((clauseCmd) => recheck(clauseCmd)));
+        const deniedRemainder = remainderDecisions.find((d) => d.deny);
+        if (deniedRemainder) {
+          decision = deniedRemainder;
+        } else {
+          const protectedBranchNames = new Set<string>();
+          if (ownership) {
+            for (const key of ownership.protectedBranches) {
+              const sep = key.indexOf("\0");
+              if (sep >= 0) protectedBranchNames.add(key.slice(sep + 1));
+            }
+          }
+          const snap = await createGitSnapshotsForPlans(plans, {
+            sessionId: ctx.sessionManager?.getSessionId(),
+            maxCleanBytes: snapshotOptions?.maxCleanBytes,
+            protectedBranches: protectedBranchNames,
+          });
+          if (snap.kind === "blocked") {
+            return { deny: true, reason: snap.reason };
+          }
+          if (snap.kind === "ok") {
+            return { deny: false, reason: "", snapshotRefs: snap.refs };
+          }
+        }
+      }
+    }
+  }
+
   let ownershipVerified = false;
   let unsupportedSyntax = false;
   if (originalRuleId && EXEMPTED_GIT_RULES.has(originalRuleId) && ctx.cwd && ownership) {
@@ -1359,6 +1443,9 @@ export async function applyUserApproval(
   if (originalRuleId && EXEMPTED_GIT_RULES.has(originalRuleId) && HEREDOC.test(command) && !ownershipVerified) {
     decision = { ...decision, reason: `${decision.reason}\n\n${HEREDOC_GUIDANCE}` };
   }
+
+  // Workers run unattended inside Ring 0: never hang on interactive dcg prompts.
+  if (profile === "worker") return decision;
 
   if (!isPromptableDecision(decision) || !ctx.hasUI) return decision;
 
@@ -1599,7 +1686,10 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = defaultAccessFi
     const once: string[] = [];
     for (;;) {
       const decision = localBashIntegrityDecision(input, ctx.cwd, [...readAccessRoots(file), ...sessionAccessRoots(ctx), ...once]);
-      if (!decision.deny || !decision.accessPath || !ctx.hasUI) return decision;
+      if (!decision.deny) return decision;
+      // Decision H: under Ring 0 worker containment, kernel read allowlists decide outside-root reads without prompting.
+      if (decision.accessPath && currentSandboxProfile() === "worker") return ALLOW;
+      if (!decision.accessPath || !ctx.hasUI) return decision;
       // Never offer a broad ancestor grant for a nonexistent path.
       if (!existsSync(decision.accessPath)) return decision;
       const target = canonicalPath(decision.accessPath);
@@ -1680,10 +1770,14 @@ export default function dcgGuard(pi: ExtensionAPI): void {
     managedBranches: new Set(),
     protectedBranches: new Set(),
   };
+  const pendingSnapshots = new Map<string, readonly SnapshotRecord[]>();
+  const prunedCwds = new Set<string>();
 
   pi.on("session_start", async () => {
     // Discover ownership only when a tool call needs it; never carry grants across sessions.
     resetGitOwnership(ownership);
+    pendingSnapshots.clear();
+    prunedCwds.clear();
   });
 
   pi.on("tool_call", async (event, ctx) => {
@@ -1703,12 +1797,18 @@ export default function dcgGuard(pi: ExtensionAPI): void {
     decision = localDestructiveTargetDecision(command);
     if (decision.deny) return { block: true, reason: decision.reason };
 
+    const dcgConfig = dcgConfigPathForProfile(currentSandboxProfile());
+    const runDcg = (cmd: string) => dcgDecision(cmd, dcgConfig);
     try {
-      decision = await dcgDecision(command);
+      decision = await runDcg(command);
     } catch {
       decision = UNAVAILABLE;
     }
-    if (!refreshedOwnership && decision.ruleId && EXEMPTED_GIT_RULES.has(decision.ruleId)) {
+    if (
+      !refreshedOwnership &&
+      decision.ruleId &&
+      (EXEMPTED_GIT_RULES.has(decision.ruleId) || SNAPSHOT_GIT_RULES.has(decision.ruleId))
+    ) {
       await refreshGitOwnership(ownership, ctx.cwd, ctx.sessionManager.getSessionId());
     }
     decision = await applyUserApproval(
@@ -1716,11 +1816,36 @@ export default function dcgGuard(pi: ExtensionAPI): void {
       command,
       ctx,
       pi.events,
-      dcgDecision,
+      runDcg,
       ownership,
       gitCheckout,
       telemetryFile,
     );
     if (decision.deny) return { block: true, reason: decision.reason };
+    if (decision.snapshotRefs && decision.snapshotRefs.length > 0) {
+      if (event.toolCallId) {
+        if (pendingSnapshots.size > 64) {
+          const oldest = pendingSnapshots.keys().next().value;
+          if (oldest !== undefined) pendingSnapshots.delete(oldest);
+        }
+        pendingSnapshots.set(event.toolCallId, decision.snapshotRefs);
+      }
+      if (!prunedCwds.has(ctx.cwd)) {
+        prunedCwds.add(ctx.cwd);
+        void pruneOldSnapshots(ctx.cwd).catch(() => {});
+      }
+    }
+  });
+
+  pi.on("tool_result", async (event) => {
+    if (!event.toolCallId) return;
+    const refs = pendingSnapshots.get(event.toolCallId);
+    if (!refs || refs.length === 0) return;
+    pendingSnapshots.delete(event.toolCallId);
+    const note = formatSnapshotNote(refs);
+    if (!note) return;
+    return {
+      content: [...event.content, { type: "text", text: `\n${note}` }],
+    };
   });
 }

@@ -225,6 +225,9 @@
     ~/.config/dcg/config.toml:
       path: ai/dcg/config.toml
       if: ai/.bin/ai-tool-enabled pi
+    ~/.config/dcg/sandboxed.toml:
+      path: ai/dcg/sandboxed.toml
+      if: ai/.bin/ai-tool-enabled pi
     ~/.config/pi-sandbox/config.json:
       path: ai/pi/sandbox.json
       if: ai/.bin/ai-tool-enabled pi

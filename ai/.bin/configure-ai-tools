@@ -108,6 +108,7 @@ def remove_managed_links(selected: set[str]) -> None:
             home / ".pi/agent/keybindings.json",
             home / ".pi/agent/extensions/subagent/config.json",
             home / ".config/dcg/config.toml",
+            home / ".config/dcg/sandboxed.toml",
             home / ".config/pi-sandbox/config.json",
         ],
         "codex": [
