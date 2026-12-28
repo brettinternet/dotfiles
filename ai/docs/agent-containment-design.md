@@ -1,10 +1,12 @@
 # Agent Containment & Boundary Gating Design
 
-Status: **Draft for review** (rev 2, 2026-12-28)
+Status: **Draft for review** (rev 3, 2026-12-28)
 
 Scope: Autonomous, low-friction safety controls for Pi (and sibling harnesses) across macOS (`baja`, `pdq`, `ps`) and Linux (`harambe`).
 
 Rev 2 changes: adds a threat model, replaces target-level boundary prompts with task envelopes, replaces the allow-default Seatbelt sketch with deny-default requirements after probing it, adds snapshot-based recovery and prompt telemetry, and reorders the rollout.
+
+Rev 3 changes: records the `@anthropic-ai/sandbox-runtime` evaluation (5.3), restates requirement 1 as an outcome, starts `worker` at a domain allowlist (Decision D), and corrects two rev 2 probe rows (`launchctl`, Herdr).
 
 ## 1. Problem & Baseline
 
@@ -167,28 +169,89 @@ Rev 1 sketched a Seatbelt profile of `(allow default)` plus read denies on seven
 | Provider keys and tokens in the environment | 5 variables inherited |
 | `~/.config/gh/hosts.yml`, `~/.codex/auth.json`, `~/.claude.json`, `~/.docker/config.json`, `~/.npmrc`, `~/.zsh_history`, `~/.config/agent-broker/config.json` | Readable |
 | Colima Docker socket (Colima mounts `$HOME` writable by default) | Reachable |
-| `launchctl`, `osascript` | Work |
+| Herdr control socket (`hc ls`) | Reachable |
+| `launchctl print`, a local `osascript` | Work |
+| `launchctl submit` (start a job outside the sandbox) | Denied, even though it succeeds unsandboxed. Rev 2 reported `launchctl` as an escape from the weaker `print` probe; that was wrong. |
+| AppleEvents to another app, `open -a` | Not attempted under this profile |
 | The `dcg` binary under `~/.local/share/mise` | Writable |
 | `.git/hooks`, `.git/config` | Writable |
 
-A denylist over an allow-default profile cannot keep up: credentials live in the Keychain, the agent socket, and the environment as well as in files, and several reachable services execute commands outside the sandbox. Rev 1's "credential-less network" (old Decision D, L1) did not hold.
+A denylist over an allow-default profile cannot keep up: credentials live in the Keychain, the agent socket, and the environment as well as in files, and the Docker and Herdr sockets reach daemons that run commands outside the sandbox. Rev 1's "credential-less network" (old Decision D, L1) did not hold.
 
 ### 5.2 Requirements
 
-1. **Deny-default** for `$HOME` reads, all writes, Mach service lookups, and Unix socket connections. Allow reads of the workspace, `~/dev/me`, `~/.dotfiles`, system paths, and toolchains.
+1. **Outcome, not mechanism:** nothing under `$HOME` is readable except the workspace, `~/dev/me`, `~/.dotfiles`, and toolchain homes; nothing is writable except the profile's roots; Mach services and Unix sockets are unreachable unless the profile names them. The probe (5.1, 5.3) is the definition. A runtime may implement reads as allow, broad deny, then re-allow, as long as the probe passes.
 2. **Toolchains are read-only.** `~/.local/share/mise`, shims, and anything on `PATH` must not be writable; otherwise the next unsandboxed process (including `dcg` itself) runs agent-written code. Only package download caches are writable.
 3. **Git internals.** In a worktree, allow writes to `objects`, the worktree's own `worktrees/<name>` directory, its branch ref, and logs. `hooks` and `config` are read-only.
 4. **Credential channels are per profile**, as in section 4: SSH agent socket, Keychain services, Docker socket, `launchd` job submission, AppleEvents.
-5. **Herdr control socket.** `hc run` asks an unsandboxed daemon to start a command, so the socket is either denied in `worker` or Herdr applies the caller's profile to anything it launches. To be confirmed against Herdr's socket API during Phase 1.
+5. **Herdr control socket.** `hc run` asks an unsandboxed daemon to start a command, so the socket is either denied in `worker` or Herdr applies the caller's profile to anything it launches. The socket was reachable under the rev 1 sketch and denied under the 5.3 settings. Whether a whole-process `worker` can report status without it is a Phase 1 question.
 6. **Environment scrub** before spawn: drop provider keys and tokens unless the profile or envelope names them.
 7. **Other repos' `.env*` denied**, the active workspace's `.env` and `.env.local` allowed (worktree-local ports and scratch database URLs, per `ai/README.md`).
 8. **Linux parity** with `bwrap`: `--unshare-all` plus selective network, `--die-with-parent`, `--new-session`, and bind mounts instead of `--ro-bind / /`.
 
 ### 5.3 Implementation
 
-Evaluate `@anthropic-ai/sandbox-runtime` before writing `pi-sandbox` by hand. Per its README it generates Seatbelt and `bwrap` profiles and enforces a deny-by-default domain allowlist through a host proxy. It has not been tested here against `mise`, Herdr, or `bun`.
+Use `@anthropic-ai/sandbox-runtime` (SRT). `pi-sandbox` generates its settings per profile and scrubs the environment; it does not carry its own Seatbelt or `bwrap` profile.
 
-Acceptance is mechanical: the probe table in 5.1 becomes a test, and every row except the workspace writes must report denied in `worker`. A hand-rolled wrapper is the fallback only if the runtime cannot meet 5.2.
+#### Evaluation (SRT 0.0.84, macOS, `baja`, shell-subprocess mode)
+
+Settings used, run from `~/.dotfiles` as the workspace:
+
+```json
+{
+  "network": { "allowedDomains": ["github.com", "api.github.com"], "deniedDomains": [] },
+  "filesystem": {
+    "denyRead": ["~"],
+    "allowRead": [
+      "~/.dotfiles", "~/dev/me", "~/.local/share/mise", "~/.local/state/mise", "~/.local/bin",
+      "~/.zinit/plugins/mise", "~/.cache", "~/.bun", "~/.config/mise", "~/.config/git", "~/.gitconfig",
+      "~/.rustup", "~/.cargo", "~/Library/Caches/mise"
+    ],
+    "allowWrite": ["~/.dotfiles", "/tmp", "/private/tmp", "/private/var/folders", "~/.cache", "~/Library/Caches/mise"],
+    "denyWrite": ["~/.dotfiles/.git/hooks", "~/.dotfiles/.git/config"]
+  }
+}
+```
+
+| Probe from inside SRT | Result |
+| --- | --- |
+| Read `~/.ssh/config`, `~/.pi/agent/auth.json`; write `~/` | Denied |
+| SSH agent key through `SSH_AUTH_SOCK` | 0 keys |
+| `gh auth token`, `git credential-osxkeychain get`, `security find-generic-password` | Nothing returned |
+| `~/.config/gh/hosts.yml`, `~/.codex/auth.json`, `~/.claude.json`, `~/.docker/config.json`, `~/.npmrc`, `~/.zsh_history`, `~/.config/agent-broker/config.json` | Denied |
+| Colima Docker socket, Herdr control socket (`hc ls`) | Denied |
+| `launchctl submit`, AppleEvent to Finder, `open -a` | Denied |
+| `dcg` binary, `.git/hooks`, `.git/config` | Not writable |
+| `example.com` (not allowlisted) / `api.github.com` (allowlisted) | Blocked / reachable |
+| Workspace write, `mktemp`, `git status`, `git log`, `bun`, `rg`, `python3`, `dcg`, `mise exec -- node` | Work |
+| Provider keys and tokens in the environment | 5 variables inherited |
+
+The only failing row is the environment, which is requirement 6 and belongs to the launcher.
+
+#### Why it passes, and what that depends on
+
+From `src/sandbox/macos-sandbox-utils.ts`:
+
+- **Base profile is `(deny default)`** with a named `mach-lookup` allowlist. `job-creation`, `lsopen`, and AppleEvents are denied unless `allowAppleEvents` is set.
+- **Reads are allow, then deny, then re-allow.** The allowlist outcome comes from our `denyRead: ["~"]`, not from SRT's defaults. The README's example (`denyRead: ["~/.ssh"]`) would reproduce the 5.1 failures.
+- **Keychain is blocked by the read deny, not by Mach.** SRT allows `com.apple.SecurityServer` and `com.apple.securityd.xpc`; the lookups returned nothing because `~/Library` was unreadable. Any future allow under `~/Library` must keep `~/Library/Keychains` denied, and the probe guards that.
+- **Unix sockets are blocked only while network restriction is on.** Without it the profile emits `(allow network*)`, which reopens the SSH agent, Docker, and Herdr sockets. This drives Decision D.
+
+#### Tuning found during the evaluation
+
+- **The read allowlist must name every toolchain home.** Until `~/.rustup` and `~/.cargo` were readable and `~/Library/Caches/mise` writable, `mise exec` treated Rust as missing, tried to install it, and failed on the read-only toolchain. The generator needs a per-machine toolchain list and the probe needs a `mise exec` row.
+- **`$TMPDIR`** (`/private/var/folders`) must be writable or `mktemp` fails.
+- **Reads outside `$HOME` stay open** (system paths, mounted volumes). Add any volume that holds secrets to `denyRead`.
+
+#### Not yet tested
+
+- **Linux.** `bwrap` on `harambe`. Per the README it needs `bubblewrap` and `socat`, and Unix-socket blocking relies on seccomp.
+- **Whole-process Pi.** Running Pi itself inside SRT needs the provider API domain, the session directory, and the broker endpoint. Allowing the Herdr socket for status would reopen `hc run` (requirement 5).
+- **`dev` and SSH.** Plain `ssh` does not use SRT's SOCKS proxy, and `dev` runs about 46 SSH commands a day. The likely answer is to run `dev` with network restriction off: sockets and network are open, which section 4 already grants `dev`, while file and Mach confinement remain. Whether the settings format permits that is unverified.
+- **Worktree Git layout.** `denyWrite` on `hooks` and `config` was tested on a primary checkout only (requirement 3).
+- **Like-for-like escapes.** AppleEvents and `open -a` were attempted under SRT only, to avoid launching apps or permission dialogs from the allow-default profile.
+
+Acceptance stays mechanical: both probe tables become one test, and every row except workspace access and tool usability must report denied in `worker`.
 
 ---
 
@@ -226,10 +289,10 @@ Allow `<workspace>/.env` and `<workspace>/.env.local`. Deny secret stores and ot
 
 | Level | Policy | Tradeoff |
 | --- | --- | --- |
-| **L1 (start here)** | Network open; no SSH agent, Keychain, `gh` token, or Docker socket; environment scrubbed | Remote mutation needs a credential the box does not have. Exfiltration of workspace contents is still possible. |
-| **L2** | Domain allowlist through the sandbox proxy (registries, provider API, localhost) | Closes exfiltration; needs an allowlist per toolchain. |
+| **L1 (rejected)** | Network open; no SSH agent, Keychain, `gh` token, or Docker socket; environment scrubbed | Not available with SRT: turning network restriction off also reopens every Unix socket (5.3). |
+| **L2 (start here)** | Domain allowlist through SRT's proxy (registries, provider API, GitHub reads), no Unix sockets | Also closes exfiltration. Costs an allowlist per toolchain, maintained in the settings generator. |
 
-L1 is only real once requirements 1, 4, and 6 hold. A worker that needs GitHub reads gets a fine-grained read-only token injected by its launcher, never the keyring token (which carries `repo` and `workflow` scopes).
+Rev 2 started at L1 to avoid allowlist upkeep; the evaluation showed the allowlist is the price of socket blocking, so it comes first. A worker that needs GitHub reads gets a fine-grained read-only token injected by its launcher, never the keyring token (which carries `repo` and `workflow` scopes).
 
 ### Decision E: snapshots instead of destructive-Git prompts
 
@@ -274,8 +337,8 @@ Every prompt appends one JSON line: time, session, profile, source (`directory-a
 
 | Component | Path | Role |
 | --- | --- | --- |
-| Sandbox wrapper | `.dotfiles/ai/.bin/pi-sandbox` *(new)* | Thin launcher over the chosen runtime; builds the profile from `WORKSPACE_ROOT` + `PROFILE` |
-| Sandbox probe | `.dotfiles/ai/tests/` *(new)* | The 5.1 table as an executable test |
+| Sandbox wrapper | `.dotfiles/ai/.bin/pi-sandbox` *(new)* | Generates SRT settings from `WORKSPACE_ROOT` + `PROFILE` + the machine's toolchain homes, scrubs the environment, execs `srt` |
+| Sandbox probe | `.dotfiles/ai/tests/` *(new)* | The 5.1 and 5.3 probe tables as one executable test |
 | Agent launcher | `.dotfiles/ai/.bin/agent` | `--profile worker\|dev\|ops`, environment scrub |
 | Supervised loops | `.dotfiles/ai/.agents/commands/backlog-supervise.md`, `.dotfiles/ai/noon/pr-agents.yaml` | Launch with `--profile worker` |
 | Pi guard extension | `.dotfiles/ai/pi/extensions/dcg-guard.ts` | Snapshots, boundary classification, local envelope check, file-tool path check, prompt log |
@@ -290,9 +353,9 @@ Every prompt appends one JSON line: time, session, profile, source (`directory-a
 | Phase | Deliverables | Exit criteria |
 | --- | --- | --- |
 | **0. Measure** | Prompt log (Decision G). One-week baseline. | Prompts per day by source are known, including directory access. |
-| **1. `worker` sandbox** | Runtime evaluation, probe test, whole-process sandbox wired into `agent`, `backlog-supervise`, `noon`. | A worker completes implement + verify with 0 prompts, and every probe row except workspace writes reports denied. |
+| **1. `worker` sandbox** | SRT settings generator, probe test, Linux and whole-process spikes (5.3), sandbox wired into `agent`, `backlog-supervise`, `noon`. | A worker completes implement + verify with 0 prompts, and every probe row except workspace writes reports denied. |
 | **2. Recover, don't ask** | Snapshots (Decision E), rule retirement (Decision F) for `worker`. | `dcg`-sourced prompts in sandboxed sessions are 0; a discarded file is restored from a snapshot ref in a test. |
-| **3. `dev` shell sandbox** | Sandbox `bash` / `herdr_job` subprocesses, file-tool path check, environment scrub, rule retirement for `dev`. | Directory-access and `dcg` prompts in `dev` fall below 1/day in the log. |
+| **3. `dev` shell sandbox** | Sandbox `bash` / `herdr_job` subprocesses, SSH/network mode decision (5.3), file-tool path check, environment scrub, rule retirement for `dev`. | Directory-access and `dcg` prompts in `dev` fall below 1/day in the log. |
 | **4. Envelope gate** | Boundary facts, seeded per-repo envelopes, irreversible-only prompts, remote rulesets, `ops` leases. | Boundary prompts are under 1/day median for a week, and every irreversible crossing in that week either prompted or was rejected by the remote. |
 
 Phases 1 and 2 are where unattended autonomy improves, and about 41% of commands already run in worktrees. Phase 4 comes last because it adds a gate over traffic that is silent today, and it is only safe to add once envelopes are seeded and prompts are measured.
