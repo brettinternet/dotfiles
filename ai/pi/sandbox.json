@@ -1,7 +1,7 @@
 {
   "version": 1,
   "allowRead": [
-    "~/dev/me",
+    "~/dev",
     "~/.dotfiles",
     "~/.config/dcg",
     "~/.config/mise",
@@ -47,7 +47,7 @@
     "~/Library/Caches/mise",
     "~/Library/Caches/go-build"
   ],
-  "envDenyGlobs": ["~/dev/me/*/.env*", "~/dev/me/*/.worktrees/*/.env*"],
+  "envDenyGlobs": ["~/dev/*/.env*", "~/dev/*/.worktrees/*/.env*", "~/dev/*/*/.env*", "~/dev/*/*/.worktrees/*/.env*"],
   "workspaceEnvAllow": [".env", ".env.local"],
   "scrubEnvVars": ["APPRISE_URLS", "AGENT_INBOX_TOKEN", "AGENT_BROKER_TOKEN", "PUSHOVER_*"],
   "profiles": {
@@ -112,9 +112,11 @@
         "~/.config/gh",
         "~/Library/Keychains",
         "~/.local/share/herdr-core",
-        "~/.local/state/herdr-core"
+        "~/.local/state/herdr-core",
+        "~/.local/state/pr-review",
+        "~/.local/state/pr-review.json"
       ],
-      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core"],
+      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core", "~/.local/state/pr-review"],
       "allowEnvVars": []
     },
     "ops": {
@@ -132,9 +134,11 @@
         "~/.config/gh",
         "~/Library/Keychains",
         "~/.local/share/herdr-core",
-        "~/.local/state/herdr-core"
+        "~/.local/state/herdr-core",
+        "~/.local/state/pr-review",
+        "~/.local/state/pr-review.json"
       ],
-      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core"]
+      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core", "~/.local/state/pr-review"]
     }
   }
 }

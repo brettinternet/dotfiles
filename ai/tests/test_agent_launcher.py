@@ -559,10 +559,42 @@ class AgentLauncherTests(unittest.TestCase):
         self.assertIn("PI_SANDBOX_PROFILE", dev_pi_plan["env"])
 
         dev_claude_plan = json.loads(self.run_agent("bob", "-k", "claude", "--sandbox", "dev", "-n").stdout)
-        self.assertEqual(
-            [str(fake_sandbox), "--profile", "dev", "--cwd", str(self.project), "--", "claude", "--name", "bob"],
-            dev_claude_plan["argv"],
+        self.assertEqual("claude", dev_claude_plan["argv"][0])
+        self.assertEqual("--settings", dev_claude_plan["argv"][1])
+        self.assertEqual(["--name", "bob"], dev_claude_plan["argv"][3:])
+        dev_claude_sb = json.loads(dev_claude_plan["argv"][2])["sandbox"]
+        self.assertTrue(dev_claude_sb["enabled"])
+        self.assertFalse(dev_claude_sb["allowUnsandboxedCommands"])
+        self.assertIn("gh *", dev_claude_sb["excludedCommands"])
+        self.assertIn("git push *", dev_claude_sb["excludedCommands"])
+        self.assertIn("pr-review-record *", dev_claude_sb["excludedCommands"])
+        self.assertIn("~/", dev_claude_sb["filesystem"]["denyRead"])
+        self.assertIn("~/dev/*/*/.env*", dev_claude_sb["filesystem"]["denyRead"])
+        self.assertIn(str(self.project / ".env.local"), dev_claude_sb["filesystem"]["allowRead"])
+        self.assertIn("~/.local/state/pr-review", dev_claude_sb["filesystem"]["allowWrite"])
+        self.assertTrue(dev_claude_sb["network"]["allowAllUnixSockets"])
+
+        worker_claude_plan = json.loads(
+            self.run_agent("bob", "-k", "claude", "--sandbox", "worker", "-n").stdout
         )
+        worker_claude_sb = json.loads(worker_claude_plan["argv"][2])["sandbox"]
+        self.assertTrue(worker_claude_sb["network"]["strictAllowlist"])
+        self.assertFalse(worker_claude_sb["network"]["allowAllUnixSockets"])
+        self.assertNotIn("excludedCommands", worker_claude_sb)
+
+        # Codex still wraps via pi-sandbox.
+        dev_codex_plan = json.loads(self.run_agent("carol", "-k", "codex", "--sandbox", "dev", "-n").stdout)
+        self.assertEqual(
+            [str(fake_sandbox), "--profile", "dev", "--cwd", str(self.project), "--", "codex"],
+            dev_codex_plan["argv"],
+        )
+
+        # Reject combining --sandbox with explicit Claude --settings.
+        conflict = self.run_agent(
+            "bob", "-k", "claude", "--sandbox", "dev", "-n", "--", "--settings", "{}",
+            code=1,
+        )
+        self.assertIn("--settings", conflict.stderr)
 
         # Herdr agent kind inference recognizes pi wrapped behind pi-sandbox.
         self.server.terminals["t-sb"] = {

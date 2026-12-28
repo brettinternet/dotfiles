@@ -8,7 +8,8 @@ Reads REVIEW_AUTHORS (required unless --authors is passed) and REVIEW_SEARCH (op
 from the environment. Emits one compact JSON line per candidate PR sorted by PR number,
 or nothing when no PR needs attention.
 
-Skips PRs marked `skipped` in ~/.local/state/pr-review.json (override with PR_REVIEW_STATE)
+Skips PRs marked `skipped` in ~/.local/state/pr-review/state.json (override with
+PR_REVIEW_STATE; falls back to legacy ~/.local/state/pr-review.json if present)
 and PRs whose current headRefOid already has an active APPROVED review or a non-WAIT
 COMMENTED review from the authenticated GitHub user. Replaces raw updatedAt with semantic
 signals so posting our own review, labels, or bot chatter do not trigger echo runs.
@@ -64,7 +65,14 @@ def is_bot_login(login: str) -> bool:
 
 def load_review_state() -> dict:
     override = os.environ.get("PR_REVIEW_STATE")
-    path = Path(override) if override else Path.home() / ".local/state/pr-review.json"
+    if override:
+        path = Path(override)
+    else:
+        path = Path.home() / ".local/state/pr-review/state.json"
+        if not path.exists() or path.stat().st_size == 0:
+            legacy = Path.home() / ".local/state/pr-review.json"
+            if legacy.exists() and legacy.stat().st_size > 0:
+                path = legacy
     if not path.exists() or path.stat().st_size == 0:
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))

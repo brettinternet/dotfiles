@@ -827,6 +827,27 @@ esac
         for index in range(10):
             self.assertEqual("wip", recorded[f"acme/repo-{index}"]["7"]["skipped"]["reason"])
 
+        # Without PR_REVIEW_STATE, existing legacy ~/.local/state/pr-review.json is seeded
+        # losslessly into ~/.local/state/pr-review/state.json on first write.
+        legacy = self.home / ".local/state/pr-review.json"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text(json.dumps({"acme/old": {"1": {"action": "APPROVE", "at": "2026-01-01T00:00:00Z"}}}))
+        default_env = {k: v for k, v in env.items() if k != "PR_REVIEW_STATE"}
+        migrated = subprocess.run(
+            ["ai/.bin/pr-review-record", "acme/new", "9", "skip", "draft"],
+            cwd=ROOT,
+            env=default_env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(0, migrated.returncode, migrated.stdout + migrated.stderr)
+        new_state = self.home / ".local/state/pr-review/state.json"
+        self.assertTrue(new_state.is_file())
+        merged = json.loads(new_state.read_text())
+        self.assertEqual("APPROVE", merged["acme/old"]["1"]["action"])
+        self.assertEqual("draft", merged["acme/new"]["9"]["skipped"]["reason"])
+
     def test_install_mcp_syncs_managed_servers_across_enabled_tools(self) -> None:
         fake_bin = self.home / "fake-mcp-bin"
         fake_bin.mkdir()

@@ -69,6 +69,18 @@ LIVE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 LABEL = re.compile(r"([a-z][a-z0-9_-]{0,31})=([A-Za-z0-9._/-]{1,64})")
 DEFAULT_STARTUP_TIMEOUT = 30
 PI_LAUNCHERS_PATH = Path(__file__).resolve().parents[1] / "pi/launchers.json"
+SANDBOX_CONFIG_FALLBACK = Path(__file__).resolve().parents[1] / "pi/sandbox.json"
+# Commands excluded from Claude Code's built-in Bash sandbox in dev/ops: on macOS,
+# Claude's sandbox blocks com.apple.trustd.agent (breaking Go's `gh` TLS verification),
+# and pr-patch-ids/pr-review-record invoke gh and update PR review state.
+CLAUDE_DEV_EXCLUDED_COMMANDS = (
+    "gh *",
+    "git push *",
+    "git fetch *",
+    "git pull *",
+    "pr-review-record *",
+    "pr-patch-ids *",
+)
 
 
 def infer_core_agent_kind(term: dict) -> str | None:
@@ -413,12 +425,113 @@ def resolve_pi_sandbox(*, allow_unresolved: bool = False) -> str:
     )
 
 
+def _dedupe_strings(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in values:
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def load_sandbox_config() -> dict:
+    override = os.environ.get("PI_SANDBOX_CONFIG", "").strip()
+    candidates = [
+        *(Path(override).expanduser() for _ in ([1] if override else [])),
+        Path.home() / ".config/pi-sandbox/config.json",
+        SANDBOX_CONFIG_FALLBACK,
+    ]
+    for path in candidates:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    return {}
+
+
+def build_claude_sandbox_settings(profile: str, cwd: Path) -> dict:
+    config = load_sandbox_config()
+    profiles = config.get("profiles") if isinstance(config.get("profiles"), dict) else {}
+    profile_cfg = profiles.get(profile) if isinstance(profiles.get(profile), dict) else {}
+    worker_cfg = profiles.get("worker") if isinstance(profiles.get("worker"), dict) else {}
+
+    def str_list(mapping: dict, key: str) -> list[str]:
+        val = mapping.get(key)
+        return [item for item in val if isinstance(item, str)] if isinstance(val, list) else []
+
+    workspace_env = str_list(config, "workspaceEnvAllow") or [".env", ".env.local"]
+    deny_read = _dedupe_strings([
+        "~/",
+        *str_list(config, "envDenyGlobs"),
+        *str_list(config, "denyRead"),
+    ])
+    allow_read = _dedupe_strings([
+        str(cwd),
+        *str_list(config, "allowRead"),
+        *str_list(profile_cfg, "allowRead"),
+        *(str(cwd / name) for name in workspace_env),
+    ])
+    allow_write = _dedupe_strings([
+        str(cwd),
+        *str_list(config, "allowWriteCaches"),
+        *str_list(profile_cfg, "allowWrite"),
+    ])
+
+    if profile == "worker":
+        network: dict[str, object] = {
+            "strictAllowlist": True,
+            "allowedDomains": _dedupe_strings(str_list(worker_cfg, "allowedDomains")),
+            "allowLocalBinding": bool(worker_cfg.get("allowLocalBinding", True)),
+            "allowAllUnixSockets": False,
+        }
+        denied_domains = _dedupe_strings(str_list(worker_cfg, "deniedDomains"))
+    else:
+        allowed_domains = _dedupe_strings(
+            str_list(profile_cfg, "allowedDomains") or str_list(worker_cfg, "allowedDomains")
+        )
+        network = {
+            "allowLocalBinding": True,
+            "allowAllUnixSockets": True,
+        }
+        if allowed_domains:
+            network["allowedDomains"] = allowed_domains
+        denied_domains = _dedupe_strings(str_list(profile_cfg, "deniedDomains"))
+    if denied_domains:
+        network["deniedDomains"] = denied_domains
+
+    sandbox: dict[str, object] = {
+        "enabled": True,
+        "autoAllowBashIfSandboxed": True,
+        "allowUnsandboxedCommands": False,
+        "filesystem": {
+            "denyRead": deny_read,
+            "allowRead": allow_read,
+            "allowWrite": allow_write,
+        },
+        "network": network,
+    }
+    if profile != "worker":
+        sandbox["excludedCommands"] = list(CLAUDE_DEV_EXCLUDED_COMMANDS)
+    return {"sandbox": sandbox}
+
+
 def build_launch_argv(args: argparse.Namespace, native: list[str]) -> list[str]:
     base_argv = [args.kind, *native]
     if not args.sandbox:
         return base_argv
-    # worker always wraps whole-process; dev/ops wrap non-Pi CLIs whole-process and
-    # run Pi on the host with PI_SANDBOX_PROFILE so Pi's sandbox extension confines shell commands.
+    # Claude Code uses its own built-in SRT Bash sandbox via --settings so Claude itself
+    # keeps host access to ~/.claude, ~/.claude.json, OAuth Keychain, and hooks.
+    if args.kind == "claude":
+        if any(arg == "--settings" or arg.startswith("--settings=") for arg in native):
+            raise ValueError("--sandbox cannot be combined with explicit Claude --settings")
+        settings_json = json.dumps(
+            build_claude_sandbox_settings(args.sandbox, args.cwd),
+            separators=(",", ":"),
+        )
+        return ["claude", "--settings", settings_json, *native]
+    # Pi worker and non-Pi/non-Claude CLIs wrap whole-process via pi-sandbox;
+    # Pi dev/ops run on the host with PI_SANDBOX_PROFILE for Pi's sandbox extension.
     if args.sandbox == "worker" or args.kind != "pi":
         sandbox_bin = resolve_pi_sandbox(allow_unresolved=args.dry_run)
         return [sandbox_bin, "--profile", args.sandbox, "--cwd", str(args.cwd), "--", *base_argv]

@@ -31,11 +31,15 @@ def usage() -> int:
     return 2
 
 
+def legacy_state_path() -> Path:
+    return Path.home() / ".local/state/pr-review.json"
+
+
 def state_path() -> Path:
     override = os.environ.get("PR_REVIEW_STATE")
     if override:
         return Path(override)
-    return Path.home() / ".local/state/pr-review.json"
+    return Path.home() / ".local/state/pr-review/state.json"
 
 
 def patch_ids_command() -> str:
@@ -54,11 +58,19 @@ def run_patch_ids(*args: str) -> str:
 
 
 def load_state(path: Path) -> dict[str, object]:
-    if not path.exists() or path.stat().st_size == 0:
+    source = path
+    if (
+        (not source.exists() or source.stat().st_size == 0)
+        and not os.environ.get("PR_REVIEW_STATE")
+    ):
+        legacy = legacy_state_path()
+        if legacy.exists() and legacy.stat().st_size > 0:
+            source = legacy
+    if not source.exists() or source.stat().st_size == 0:
         return {}
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(source.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise SystemExit(f"invalid state file (expected JSON object): {path}")
+        raise SystemExit(f"invalid state file (expected JSON object): {source}")
     return data
 
 

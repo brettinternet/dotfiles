@@ -230,7 +230,7 @@
       if: ai/.bin/ai-tool-enabled pi
     ~/.config/pi-sandbox/config.json:
       path: ai/pi/sandbox.json
-      if: ai/.bin/ai-tool-enabled pi
+      if: ai/.bin/ai-tool-enabled pi || ai/.bin/ai-tool-enabled claude || ai/.bin/ai-tool-enabled codex
     # Claude
     ~/.claude/CLAUDE.md:
       path: ai/AGENTS.md

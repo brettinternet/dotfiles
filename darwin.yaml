@@ -92,6 +92,10 @@
       description: Install Ioskeley Mono Term unless already present
       stdout: true
       stderr: true
+    - command: python3 darwin/scripts/configure-colima-mounts.py
+      description: Scope default Colima mounts from $HOME to ~/dev
+      stdout: true
+      stderr: true
     # gh-stack is user-scoped; converge it through Mise after linking its configuration.
     - command: |
         if command -v mise >/dev/null 2>&1; then
