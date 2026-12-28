@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "allowRead": [
+    "~/dev/me",
+    "~/.dotfiles",
+    "~/.config/dcg",
+    "~/.config/mise",
+    "~/.config/git",
+    "~/.config/worktrunk",
+    "~/.gitconfig",
+    "~/.gitignore",
+    "~/.local/share/mise",
+    "~/.local/state/mise",
+    "~/.local/share/uv",
+    "~/.local/share/agent-skills",
+    "~/.local/bin",
+    "~/.bin",
+    "~/.agents",
+    "~/.zinit/plugins/mise",
+    "~/.bun",
+    "~/.npm",
+    "~/.rustup",
+    "~/.cargo",
+    "~/.cache",
+    "~/Library/Caches/mise",
+    "~/Library/Caches/go-build"
+  ],
+  "denyRead": [
+    "~/.npmrc",
+    "~/.ssh/id_ed25519",
+    "~/.ssh/id_rsa",
+    "~/.ssh/id_ecdsa",
+    "~/.pi/agent/auth.json",
+    "~/.pi/agent/access.json",
+    "~/.pi/agent/mcp-auth.json",
+    "~/.config/agent-broker",
+    "~/.codex",
+    "~/.claude.json",
+    "~/.docker/config.json"
+  ],
+  "allowWriteCaches": [
+    "~/.cache",
+    "~/.bun/install/cache",
+    "~/.npm/_cacache",
+    "~/.cargo/registry/cache",
+    "~/.cargo/registry/index",
+    "~/Library/Caches/mise",
+    "~/Library/Caches/go-build"
+  ],
+  "envDenyGlobs": ["~/dev/me/*/.env*", "~/dev/me/*/.worktrees/*/.env*"],
+  "workspaceEnvAllow": [".env", ".env.local"],
+  "scrubEnvVars": ["APPRISE_URLS", "AGENT_INBOX_TOKEN", "AGENT_BROKER_TOKEN", "PUSHOVER_*"],
+  "profiles": {
+    "worker": {
+      "allowedDomains": [
+        "api.anthropic.com",
+        "openrouter.ai",
+        "api.github.com",
+        "github.com",
+        "raw.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "crates.io",
+        "static.crates.io",
+        "index.crates.io",
+        "proxy.golang.org",
+        "sum.golang.org"
+      ],
+      "deniedDomains": [],
+      "tlsExcludeDomains": [
+        "github.com",
+        "api.github.com",
+        "raw.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "crates.io",
+        "static.crates.io",
+        "index.crates.io",
+        "proxy.golang.org",
+        "sum.golang.org"
+      ],
+      "allowLocalBinding": true,
+      "maskedEnvVars": [
+        {
+          "name": "ANTHROPIC_API_KEY",
+          "injectHosts": ["api.anthropic.com"]
+        },
+        {
+          "name": "OPENROUTER_API_KEY",
+          "injectHosts": ["openrouter.ai"]
+        }
+      ],
+      "allowEnvVars": [],
+      "allowRead": [],
+      "allowWrite": []
+    },
+    "dev": {
+      "allowMachLookup": ["com.apple.TrustEvaluationAgent"],
+      "allowRead": [
+        "~/.ssh/config",
+        "~/.ssh/config.d",
+        "~/.ssh/defaults.d",
+        "~/.ssh/known_hosts",
+        "~/.ssh/id_ed25519.pub",
+        "~/.colima/ssh_config",
+        "~/.colima/default/docker.sock",
+        "~/.docker",
+        "~/.config/gh",
+        "~/Library/Keychains",
+        "~/.local/share/herdr-core",
+        "~/.local/state/herdr-core"
+      ],
+      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core", "~/.local/share/herdr-core"],
+      "allowEnvVars": []
+    },
+    "ops": {
+      "inheritEnv": true,
+      "allowMachLookup": ["com.apple.TrustEvaluationAgent"],
+      "allowRead": [
+        "~/.ssh/config",
+        "~/.ssh/config.d",
+        "~/.ssh/defaults.d",
+        "~/.ssh/known_hosts",
+        "~/.ssh/id_ed25519.pub",
+        "~/.colima/ssh_config",
+        "~/.colima/default/docker.sock",
+        "~/.docker",
+        "~/.config/gh",
+        "~/Library/Keychains",
+        "~/.local/share/herdr-core",
+        "~/.local/state/herdr-core"
+      ],
+      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core", "~/.local/share/herdr-core"]
+    }
+  }
+}

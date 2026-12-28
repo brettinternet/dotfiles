@@ -114,6 +114,11 @@ def main() -> int:
         if destination.is_symlink() and destination.readlink() == shim_dir / name:
             trash_managed(destination)
 
+    sandbox_source = HOME / ".pi/agent/git/github.com/brettinternet/pi-extensions/bin/pi-sandbox"
+    sandbox_dest = HOME / ".local/bin/pi-sandbox"
+    if sandbox_dest.is_symlink() and sandbox_dest.readlink() == sandbox_source:
+        trash_managed(sandbox_dest)
+
     remove_pi_profile(
         HOME / ".pi/agent/settings.json",
         HOME / ".pi/agent/.active-profile",

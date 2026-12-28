@@ -1428,8 +1428,12 @@ export async function applyUserApproval(
 }
 
 const ACCESS_ENTRY = "dcg-directory-access";
-const ACCESS_FILE = join(homedir(), ".pi/agent/access.json");
 const ACCESS_USAGE = "/access list | allow [--permanent] <directory> | revoke [--permanent] <directory>";
+
+export function defaultAccessFile(): string {
+  const agentDir = process.env.PI_CODING_AGENT_DIR?.trim();
+  return join(agentDir || join(homedir(), ".pi/agent"), "access.json");
+}
 
 function accessRoots(data: unknown): string[] {
   if (
@@ -1539,7 +1543,7 @@ function completeAccessArguments(prefix: string, ctx: ToolCallContext | undefine
   return items.length ? items : null;
 }
 
-export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE, telemetryFile?: string) {
+export function registerDirectoryAccess(pi: ExtensionAPI, file = defaultAccessFile(), telemetryFile?: string) {
   let completionContext: ToolCallContext | undefined;
   pi.on("session_start", async (_event, ctx) => { completionContext = ctx; });
   pi.registerCommand("access", {
@@ -1669,7 +1673,7 @@ export function guardedShellCall(
 
 export default function dcgGuard(pi: ExtensionAPI): void {
   const telemetryFile = defaultTelemetryFile();
-  const directoryAccess = registerDirectoryAccess(pi, ACCESS_FILE, telemetryFile);
+  const directoryAccess = registerDirectoryAccess(pi, defaultAccessFile(), telemetryFile);
   const ownership: GitOwnership = {
     managedRoots: new Map(),
     repoRoots: new Map(),

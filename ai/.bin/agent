@@ -41,6 +41,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import sys
 import time
@@ -60,6 +61,7 @@ from herdr_launch import (
 
 KINDS = ("pi", "claude", "codex")
 KIND_CHOICES = (*KINDS, "auto")
+SANDBOX_PROFILES = ("worker", "dev", "ops")
 WAIT_STATES = ("idle", "working", "blocked", "done", "error", "unknown", "absent")
 WAIT_ANY_DEFAULT_STATES = ("blocked", "done", "idle", "error", "unknown")
 LIVE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
@@ -79,6 +81,12 @@ def infer_core_agent_kind(term: dict) -> str | None:
             exe = Path(source[0]).name
             if exe in KINDS:
                 return exe
+            if exe == "pi-sandbox" and "--" in source:
+                sep = source.index("--")
+                if sep + 1 < len(source) and isinstance(source[sep + 1], str):
+                    inner = Path(source[sep + 1]).name
+                    if inner in KINDS:
+                        return inner
     return None
 
 
@@ -187,6 +195,9 @@ def arguments() -> tuple[argparse.Namespace, list[str]]:
                         help="agent CLI, or auto to match the calling harness (default: pi)")
     parser.add_argument("--preset", metavar="NAME",
                         help="Pi manifest launcher preset from ai/pi/launchers.json (only with -k pi)")
+    parser.add_argument("--sandbox", choices=SANDBOX_PROFILES, default=None,
+                        help="opt-in OS containment profile (worker wraps whole-process via pi-sandbox; "
+                             "dev/ops activate Pi's shell sandbox extension)")
     parser.add_argument("-C", "--cwd", type=Path, default=Path.cwd(), metavar="DIR",
                         help="working directory (default: current)")
     parser.add_argument("-e", "--env", action="append", default=[], metavar="KEY[=VALUE]",
@@ -378,7 +389,43 @@ def child_variables(specifications: list[str], name: str) -> dict[str, str]:
     return variables
 
 
-def preview(args: argparse.Namespace, native: list[str], variables: dict[str, str]) -> None:
+def resolve_pi_sandbox(*, allow_unresolved: bool = False) -> str:
+    override = os.environ.get("PI_SANDBOX_BIN", "").strip()
+    if override:
+        expanded = Path(override).expanduser()
+        if allow_unresolved or os.access(expanded, os.X_OK):
+            return str(expanded)
+        raise FileNotFoundError(f"PI_SANDBOX_BIN is not executable: {expanded}")
+    home = Path.home()
+    candidates = [
+        home / ".local/bin/pi-sandbox",
+        *(Path(p) for p in [shutil.which("pi-sandbox")] if p),
+        home / ".pi/agent/git/github.com/brettinternet/pi-extensions/bin/pi-sandbox",
+        home / "dev/me/pi-extensions/bin/pi-sandbox",
+    ]
+    for candidate in candidates:
+        if os.access(candidate, os.X_OK):
+            return str(candidate)
+    if allow_unresolved:
+        return str(home / ".local/bin/pi-sandbox")
+    raise FileNotFoundError(
+        "pi-sandbox not found; run make ai or set PI_SANDBOX_BIN"
+    )
+
+
+def build_launch_argv(args: argparse.Namespace, native: list[str]) -> list[str]:
+    base_argv = [args.kind, *native]
+    if not args.sandbox:
+        return base_argv
+    # worker always wraps whole-process; dev/ops wrap non-Pi CLIs whole-process and
+    # run Pi on the host with PI_SANDBOX_PROFILE so Pi's sandbox extension confines shell commands.
+    if args.sandbox == "worker" or args.kind != "pi":
+        sandbox_bin = resolve_pi_sandbox(allow_unresolved=args.dry_run)
+        return [sandbox_bin, "--profile", args.sandbox, "--cwd", str(args.cwd), "--", *base_argv]
+    return base_argv
+
+
+def preview(args: argparse.Namespace, argv: list[str], variables: dict[str, str]) -> None:
     placement = None
     if args.herdr:
         placement = {
@@ -406,7 +453,8 @@ def preview(args: argparse.Namespace, native: list[str], variables: dict[str, st
     print(json.dumps({
         "dry_run": True,
         "cwd": str(args.cwd),
-        "argv": [args.kind, *native],
+        "sandbox": args.sandbox,
+        "argv": argv,
         "env": {key: "<redacted>" for key in variables},
         "herdr": placement,
     }, indent=2))
@@ -553,7 +601,7 @@ def watch_core_agent(core, address: str, name: str, started: dict, *, wait: bool
         current = None
 
 
-def launch_herdr_core(args: argparse.Namespace, native: list[str], variables: dict[str, str]) -> None:
+def launch_herdr_core(args: argparse.Namespace, argv: list[str], variables: dict[str, str]) -> None:
     core = herdr_core_client(args)
     live_terminals = [t for t in (core("terminal.list", {"all": False}).get("terminals") or [])
                       if isinstance(t, dict) and t.get("state") == "live"]
@@ -577,7 +625,7 @@ def launch_herdr_core(args: argparse.Namespace, native: list[str], variables: di
 
     caller_id = os.environ.get("HC_TERMINAL_ID") if args.herdr_session is None else None
     run_params: dict[str, object] = {
-        "argv": [args.kind, *native],
+        "argv": argv,
         "cwd": str(args.cwd),
         "name": name,
         "env": variables,
@@ -796,18 +844,21 @@ def main() -> int:
             native = ["--no-daemon", *native]
         if args.kind != "codex":  # Codex has no native --name; it gets AGENT_NAME only
             native = ["--name", args.name, *native]
+        if args.sandbox:
+            variables["PI_SANDBOX_PROFILE"] = args.sandbox
+        argv = build_launch_argv(args, native)
         if args.dry_run:
-            preview(args, native, variables)
+            preview(args, argv, variables)
         elif args.herdr:
             if args.wait or args.close_on_done:
                 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-            launch_herdr_core(args, native, variables)
+            launch_herdr_core(args, argv, variables)
         else:
             os.chdir(args.cwd)
             try:
-                os.execvpe(args.kind, [args.kind, *native], {**os.environ, **variables})
+                os.execvpe(argv[0], argv, {**os.environ, **variables})
             except FileNotFoundError:
-                raise FileNotFoundError(f"{args.kind}: command not found") from None
+                raise FileNotFoundError(f"{argv[0]}: command not found") from None
         return 0
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         print(f"agent: {error}", file=sys.stderr)

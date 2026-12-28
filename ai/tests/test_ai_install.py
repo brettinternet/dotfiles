@@ -1463,14 +1463,27 @@ esac
             self.assertEqual(expected_code, result.returncode, result.stdout + result.stderr)
             return result
 
-        # Absent terminal launches cleanly.
+        # Absent terminal launches cleanly without --sandbox by default.
         run_job(0, "launch", "review", "/skill:pr-review", "echo '[1,\"sha\"]'")
-        self.assertEqual(1, len(log.read_text().splitlines()))
+        first_call = log.read_text().splitlines()[-1]
+        self.assertNotIn("--sandbox", first_call)
+
+        # Opt-in <NAME>_SANDBOX forwards --sandbox <profile> to agent.
+        env["REVIEW_SANDBOX"] = "worker"
+        run_job(0, "launch", "review", "/skill:pr-review", "echo '[2,\"sha2\"]'")
+        second_call = log.read_text().splitlines()[-1]
+        self.assertIn("--sandbox worker", second_call)
+        env.pop("REVIEW_SANDBOX")
+
+        # Invalid sandbox profile fails fast with exit 2.
+        env["REVIEW_SANDBOX"] = "bogus"
+        run_job(2, "launch", "review", "/skill:pr-review", "echo '[3,\"sha3\"]'")
+        env.pop("REVIEW_SANDBOX")
 
         # Focused live terminal is skipped (exit 3) without clobbering.
         hc_state.write_text('{"address":"t9","state":"live","status":{"app":"pi","state":"done"}}\n')
         app_focus.write_text("1")
-        skipped = run_job(3, "launch", "review", "/skill:pr-review", "echo '[2,\"sha2\"]'")
+        skipped = run_job(3, "launch", "review", "/skill:pr-review", "echo '[3,\"sha3\"]'")
         self.assertIn("focused", skipped.stdout)
 
         # Unfocused done terminal closes via agent --close.

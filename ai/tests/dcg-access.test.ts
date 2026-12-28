@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  defaultAccessFile,
   localBashIntegrityDecision,
   localDestructiveTargetDecision,
   readAccessRoots,
@@ -379,6 +380,17 @@ describe("directory access", () => {
     } finally {
       if (existsSync(linked)) unlinkSync(linked);
       f.dispose();
+    }
+  });
+
+  test("defaultAccessFile honors PI_CODING_AGENT_DIR when set", () => {
+    const prev = process.env.PI_CODING_AGENT_DIR;
+    try {
+      process.env.PI_CODING_AGENT_DIR = "/tmp/isolated-pi-agent";
+      expect(defaultAccessFile()).toBe("/tmp/isolated-pi-agent/access.json");
+    } finally {
+      if (prev === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = prev;
     }
   });
 });

@@ -52,6 +52,28 @@
         for name in pi claude codex; do
           link_shim "$name"
         done
+        sandbox_source="$HOME/.pi/agent/git/github.com/brettinternet/pi-extensions/bin/pi-sandbox"
+        sandbox_dest="$bin_dir/pi-sandbox"
+        if ai/.bin/ai-tool-enabled pi; then
+          if [ -x "$sandbox_source" ]; then
+            if [ -L "$sandbox_dest" ]; then
+              if [ "$(readlink "$sandbox_dest")" != "$sandbox_source" ]; then
+                printf 'Refusing to replace unmanaged AI tool link: %s\n' "$sandbox_dest" >&2
+                exit 1
+              fi
+            elif [ -e "$sandbox_dest" ]; then
+              printf 'Refusing to overwrite unmanaged AI tool path: %s\n' "$sandbox_dest" >&2
+              exit 1
+            else
+              mkdir -p "$bin_dir"
+              ln -s "$sandbox_source" "$sandbox_dest"
+            fi
+          elif [ -L "$sandbox_dest" ] && [ "$(readlink "$sandbox_dest")" = "$sandbox_source" ]; then
+            unlink "$sandbox_dest"
+          fi
+        elif [ -L "$sandbox_dest" ] && [ "$(readlink "$sandbox_dest")" = "$sandbox_source" ]; then
+          unlink "$sandbox_dest"
+        fi
       description: Link enabled AI tools to stable Mise shims
       stdout: true
       stderr: true
@@ -202,6 +224,9 @@
       exclude: [ai/.bin/__pycache__]
     ~/.config/dcg/config.toml:
       path: ai/dcg/config.toml
+      if: ai/.bin/ai-tool-enabled pi
+    ~/.config/pi-sandbox/config.json:
+      path: ai/pi/sandbox.json
       if: ai/.bin/ai-tool-enabled pi
     # Claude
     ~/.claude/CLAUDE.md:

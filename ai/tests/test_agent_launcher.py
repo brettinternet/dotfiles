@@ -534,6 +534,51 @@ class AgentLauncherTests(unittest.TestCase):
                         waiter.kill()
                         waiter.communicate(timeout=5)
 
+    def test_sandbox_opt_in_wraps_worker_and_preserves_unsandboxed_default(self) -> None:
+        fake_sandbox = self.root / "pi-sandbox"
+        fake_sandbox.write_text("#!/bin/sh\nexit 0\n")
+        fake_sandbox.chmod(0o755)
+        self.environment["PI_SANDBOX_BIN"] = str(fake_sandbox)
+
+        default_plan = json.loads(self.run_agent("alice", "-n").stdout)
+        self.assertIsNone(default_plan["sandbox"])
+        self.assertEqual(["pi", "--name", "alice"], default_plan["argv"])
+        self.assertNotIn("PI_SANDBOX_PROFILE", default_plan["env"])
+
+        worker_plan = json.loads(self.run_agent("alice", "--sandbox", "worker", "-n").stdout)
+        self.assertEqual("worker", worker_plan["sandbox"])
+        self.assertEqual(
+            [str(fake_sandbox), "--profile", "worker", "--cwd", str(self.project), "--", "pi", "--name", "alice"],
+            worker_plan["argv"],
+        )
+        self.assertIn("PI_SANDBOX_PROFILE", worker_plan["env"])
+
+        dev_pi_plan = json.loads(self.run_agent("alice", "--sandbox", "dev", "-n").stdout)
+        self.assertEqual("dev", dev_pi_plan["sandbox"])
+        self.assertEqual(["pi", "--name", "alice"], dev_pi_plan["argv"])
+        self.assertIn("PI_SANDBOX_PROFILE", dev_pi_plan["env"])
+
+        dev_claude_plan = json.loads(self.run_agent("bob", "-k", "claude", "--sandbox", "dev", "-n").stdout)
+        self.assertEqual(
+            [str(fake_sandbox), "--profile", "dev", "--cwd", str(self.project), "--", "claude", "--name", "bob"],
+            dev_claude_plan["argv"],
+        )
+
+        # Herdr agent kind inference recognizes pi wrapped behind pi-sandbox.
+        self.server.terminals["t-sb"] = {
+            "address": "t-sb",
+            "name": "worker-1",
+            "argv": [str(fake_sandbox), "--profile", "worker", "--cwd", str(self.project), "--", "pi", "--name", "worker-1"],
+            "cwd": str(self.project),
+            "labels": {"herdr.space": "sp1"},
+            "state": "live",
+            "status": None,
+            "turn": 0,
+        }
+        listed = json.loads(self.run_agent("--list").stdout)["result"]["agents"]
+        matched = next(item for item in listed if item["name"] == "worker-1")
+        self.assertEqual("pi", matched["agent"])
+
 
 if __name__ == "__main__":
     unittest.main()

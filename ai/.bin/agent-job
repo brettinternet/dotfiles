@@ -33,6 +33,8 @@
 # AGENT_KIND selects the agent CLI (pi, claude, or codex; default pi). A leading /skill:NAME in
 # PROMPT becomes /NAME for claude and $NAME for codex. <NAME>_AGENT_ARGS (e.g. REVIEW_AGENT_ARGS), else
 # AGENT_ARGS, adds whitespace-split native CLI arguments, e.g. '--model opus --effort medium'.
+# AGENT_SANDBOX, overridden by <NAME>_SANDBOX (e.g. REVIEW_SANDBOX=worker), passes --sandbox to agent
+# (worker, dev, or ops; default empty = unsandboxed).
 # AGENT_RETENTION (default 30m), overridden by <NAME>_RETENTION, keeps completed panes open
 # before auto-close. Use integer s/m/h, including 0s for immediate closure. Daily jobs ignore it.
 # When --serial-pr is given, <NAME>_MODE (e.g. REVIEW_MODE) selects 'serial' (default: drain each
@@ -320,11 +322,20 @@ case $mode in
     kind=${AGENT_KIND:-pi}
     job_args=$(printf %s "$name" | tr '[:lower:]-' '[:upper:]_')_AGENT_ARGS
     read -ra native <<<"${!job_args:-${AGENT_ARGS:-}}"
+    sandbox_var=$(printf %s "$name" | tr '[:lower:]-' '[:upper:]_')_SANDBOX
+    sandbox=${!sandbox_var:-${AGENT_SANDBOX:-}}
+    if [[ -n $sandbox ]]; then
+      case $sandbox in
+        worker | dev | ops) ;;
+        *) echo "invalid $sandbox_var: $sandbox (expected worker, dev, or ops)" >&2; exit 2 ;;
+      esac
+    fi
     if [[ -z $serial_pr_prompt ]]; then
       prompt=$(format_prompt "$prompt")
     fi
     agent=("$HOME/.bin/agent" "$live" -k "$kind" -w "$(basename "$PWD")" -t "$name" --reuse-tab -C "$PWD"
       --herdr-session default)
+    [[ -z $sandbox ]] || agent+=(--sandbox "$sandbox")
     # A daily agent is still needed after a scheduler restart orphans its waiting run. A blocked
     # pass keeps its pane for the user; once answered and finished, the next pass replaces it.
     case $status in
