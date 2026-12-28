@@ -15,7 +15,7 @@
   "minimum_contrast": 1,
   "pane_scrollbars": true,
   "sounds": {
-    "enabled": true
+    "enabled": false
   },
   "terminal_cell_width": 1,
   "terminal_line_height": 1.1,

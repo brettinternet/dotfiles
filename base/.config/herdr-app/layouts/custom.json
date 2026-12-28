@@ -3,6 +3,7 @@
   "title": "Minimal",
   "type": "row",
   "titlebar": "none",
+  "toast": "no-toast",
   "traffic_lights": [-200, 10],
   "background": "chrome",
   "movable": false,
