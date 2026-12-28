@@ -54,6 +54,7 @@ export interface AskAnswer {
 export interface AskResult {
   cancelled: boolean;
   answers: AskAnswer[];
+  autopilot?: boolean;
 }
 
 /** Structured context for a command approval; never taken from model-authored questions. */
@@ -107,6 +108,8 @@ interface BrokerAnswerPayload {
 interface BrokerStatusPayload {
   status?: string;
   answers?: BrokerAnswerPayload[];
+  autopilot?: boolean;
+  resolved_by?: string;
 }
 
 function parseBool(value: unknown, fallback: boolean): boolean {
@@ -207,6 +210,7 @@ export function resolveBrokerConfig(
 export function mapBrokerAnswersToAskResult(
   questions: AskQuestion[],
   brokerAnswers: BrokerAnswerPayload[],
+  autopilot?: boolean,
 ): AskResult {
   const answers: AskAnswer[] = questions.map((question, index) => {
     const matched =
@@ -235,7 +239,7 @@ export function mapBrokerAnswersToAskResult(
       ...(custom ? { custom } : {}),
     };
   });
-  return { cancelled: false, answers };
+  return { cancelled: false, answers, ...(autopilot ? { autopilot: true } : {}) };
 }
 
 function resolveHerdrCoreSocket(env: Record<string, string | undefined>): string | undefined {
@@ -412,7 +416,8 @@ export function startHttpQuestionBroker(
         const body = (await pollRes.json()) as BrokerStatusPayload;
         if (body.status === "answered" && Array.isArray(body.answers)) {
           finished = true;
-          event.resolveRemote(mapBrokerAnswersToAskResult(event.questions, body.answers));
+          const autopilot = body.autopilot === true || body.resolved_by === "autopilot";
+          event.resolveRemote(mapBrokerAnswersToAskResult(event.questions, body.answers, autopilot));
           return;
         }
         if (body.status === "cancelled" || body.status === "expired") {
@@ -483,7 +488,8 @@ function startHerdrDocQuestionBroker(
           const body = doc?.value;
           if (body?.status === "answered" && Array.isArray(body.answers)) {
             finished = true;
-            event.resolveRemote(mapBrokerAnswersToAskResult(event.questions, body.answers));
+            const autopilot = body.autopilot === true || body.resolved_by === "autopilot";
+            event.resolveRemote(mapBrokerAnswersToAskResult(event.questions, body.answers, autopilot));
             return;
           }
           if (body?.status === "cancelled" || body?.status === "expired") {

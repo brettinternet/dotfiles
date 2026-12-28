@@ -27,6 +27,74 @@ type ApprovalEvents = {
   emit(event: string, value: unknown): void;
 };
 
+export type PromptChannel = "tui" | "remote" | "autopilot" | "cancelled";
+
+export type PromptTelemetryRecord = {
+  ts: string;
+  session_id: string;
+  profile: string;
+  cwd: string;
+  source: string;
+  target: string;
+  options: string[];
+  answer: string | null;
+  latency_ms: number;
+  channel: PromptChannel;
+};
+
+export function defaultTelemetryFile(): string {
+  const override = process.env.PI_DCG_TELEMETRY_FILE?.trim();
+  return override || join(homedir(), ".local/state/pi-dcg/prompts.jsonl");
+}
+
+function currentSandboxProfile(): string {
+  const raw = process.env.PI_SANDBOX_PROFILE?.trim();
+  return raw || "unsandboxed";
+}
+
+export function appendPromptTelemetry(
+  record: PromptTelemetryRecord,
+  file = defaultTelemetryFile(),
+): void {
+  try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    if (existsSync(file) && lstatSync(file).isSymbolicLink()) return;
+    const fd = openSync(file, "a", 0o600);
+    try {
+      writeFileSync(fd, `${JSON.stringify(record)}\n`, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // Telemetry is best-effort and must never break or block the command guard.
+  }
+}
+
+export function safeCommandTarget(command: string): string {
+  const firstClause = splitShellSequence(command, true)?.[0] ?? command.split(/[\n;|&]/, 1)[0] ?? "";
+  const unwrapped = unwrapShellClause(firstClause);
+  const parsed = shellWords(unwrapped, true, true);
+  const words = parsed && parsed.length > 0 ? commandWords(parsed) : unwrapped.trim().split(/\s+/);
+  const rawExe = words[0];
+  if (!rawExe || ASSIGNMENT.test(rawExe)) return "";
+  const exe = basename(rawExe);
+  if (!/^[A-Za-z0-9._-]+$/.test(exe)) return "";
+  if (exe === "git" || exe === "gh") {
+    const valuedFlags = exe === "git"
+      ? ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]
+      : ["-R", "--repo"];
+    const sub = skipOptions(words, valuedFlags)[0];
+    if (sub && /^[a-z][a-z0-9-]*$/.test(sub)) return `${exe} ${sub}`;
+  }
+  return exe;
+}
+
+type PromptRaceResult<T> = {
+  value: T;
+  channel: PromptChannel;
+  latencyMs: number;
+};
+
 async function raceRemotePrompt<T>(
   events: ApprovalEvents | undefined,
   header: string,
@@ -35,33 +103,63 @@ async function raceRemotePrompt<T>(
   runLocal: (signal: AbortSignal) => Promise<T>,
   mapRemote: (selected: string[]) => T | undefined,
   approval?: Record<string, string>,
-): Promise<T> {
-  if (!events) return runLocal(new AbortController().signal);
+): Promise<PromptRaceResult<T>> {
+  const startedAt = performance.now();
+  const elapsed = () => Math.max(0, Math.round(performance.now() - startedAt));
+  if (!events) {
+    const value = await runLocal(new AbortController().signal);
+    return { value, channel: value === undefined ? "cancelled" : "tui", latencyMs: elapsed() };
+  }
   const toolCallId = `dcg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const localAbort = new AbortController();
   const brokerAbort = new AbortController();
-  let remoteWinner: { value: T } | undefined;
+  let remoteWinner: { value: T; autopilot: boolean } | undefined;
 
   events.emit("ask-user-question:open", {
     toolCallId,
     questions: [{ header, question, options, multiSelect: false, allowText: false }],
     ...(approval ? { approval } : {}),
     signal: brokerAbort.signal,
-    resolveRemote: (result: { cancelled?: boolean; answers?: Array<{ selected?: string[] }> }) => {
+    resolveRemote: (result: {
+      cancelled?: boolean;
+      autopilot?: boolean;
+      resolvedBy?: string;
+      answers?: Array<{ selected?: string[] }>;
+    }) => {
       if (remoteWinner || brokerAbort.signal.aborted || result?.cancelled) return false;
       const selected = result?.answers?.[0]?.selected ?? [];
       const mapped = mapRemote(selected);
       if (mapped === undefined) return false;
-      remoteWinner = { value: mapped };
+      remoteWinner = {
+        value: mapped,
+        autopilot: Boolean(result?.autopilot || result?.resolvedBy === "autopilot"),
+      };
       localAbort.abort();
       return true;
     },
   });
 
   try {
-    if (remoteWinner) return remoteWinner.value;
+    if (remoteWinner) {
+      return {
+        value: remoteWinner.value,
+        channel: remoteWinner.autopilot ? "autopilot" : "remote",
+        latencyMs: elapsed(),
+      };
+    }
     const localValue = await runLocal(localAbort.signal);
-    return remoteWinner ? remoteWinner.value : localValue;
+    if (remoteWinner) {
+      return {
+        value: remoteWinner.value,
+        channel: remoteWinner.autopilot ? "autopilot" : "remote",
+        latencyMs: elapsed(),
+      };
+    }
+    return {
+      value: localValue,
+      channel: localValue === undefined ? "cancelled" : "tui",
+      latencyMs: elapsed(),
+    };
   } finally {
     brokerAbort.abort();
     events.emit("ask-user-question:close", {
@@ -1213,13 +1311,14 @@ function isPromptableDecision(decision: Decision): boolean {
 export async function applyUserApproval(
   decision: Decision,
   command: string,
-  ctx: ApprovalContext & { cwd?: string },
+  ctx: ApprovalContext & { cwd?: string; sessionManager?: { getSessionId(): string } },
   events?: ApprovalEvents,
   recheck: (command: string) => Promise<Decision> = dcgDecision,
   ownership?: GitOwnership,
   resolveCheckout: (
     path: string,
   ) => Promise<{ branch?: string; repoKey: string; root: string } | undefined> = gitCheckout,
+  telemetryFile?: string,
 ): Promise<Decision> {
   if (!decision.deny || (!decision.ruleId && decision.source !== "analysis_incomplete")) return decision;
 
@@ -1264,6 +1363,12 @@ export async function applyUserApproval(
   if (!isPromptableDecision(decision) || !ctx.hasUI) return decision;
 
   const isGit = Boolean(decision.ruleId?.startsWith("core.git:"));
+  const options = ["Deny", "Allow once"];
+  const source = decision.ruleId
+    ? `dcg:${decision.ruleId}`
+    : decision.source
+      ? `dcg:${decision.source}`
+      : "dcg:unknown";
   events?.emit("herdr:blocked", {
     active: true,
     label: isGit ? "Destructive Git approval required" : "Shell command approval required",
@@ -1275,14 +1380,11 @@ export async function applyUserApproval(
       : decision.reason;
     const title = isGit ? "Allow destructive Git operation?" : "Allow unverified shell command?";
     const message = `${detail}\n\nCommand:\n${command}`;
-    const approved = await raceRemotePrompt(
+    const race = await raceRemotePrompt(
       events,
       isGit ? "Git approval" : "Shell approval",
       `${title}\n${message}`,
-      [
-        { label: "Deny", description: "" },
-        { label: "Allow once", description: "" },
-      ],
+      options.map((label) => ({ label, description: "" })),
       (signal) => ctx.ui.confirm(title, message, { signal }),
       (selected) => {
         if (selected.length !== 1) return undefined;
@@ -1302,7 +1404,24 @@ export async function applyUserApproval(
           }
         : undefined,
     );
-    return approved ? ALLOW : { deny: true, reason: "Blocked by user." };
+    if (telemetryFile) {
+      appendPromptTelemetry(
+        {
+          ts: new Date().toISOString(),
+          session_id: ctx.sessionManager?.getSessionId() ?? "",
+          profile: currentSandboxProfile(),
+          cwd: ctx.cwd ?? "",
+          source,
+          target: safeCommandTarget(command),
+          options,
+          answer: race.channel === "cancelled" ? null : race.value ? "Allow once" : "Deny",
+          latency_ms: race.latencyMs,
+          channel: race.channel,
+        },
+        telemetryFile,
+      );
+    }
+    return race.value ? ALLOW : { deny: true, reason: "Blocked by user." };
   } finally {
     events?.emit("herdr:blocked", { active: false, scope: "root" });
   }
@@ -1420,7 +1539,7 @@ function completeAccessArguments(prefix: string, ctx: ToolCallContext | undefine
   return items.length ? items : null;
 }
 
-export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE) {
+export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE, telemetryFile?: string) {
   let completionContext: ToolCallContext | undefined;
   pi.on("session_start", async (_event, ctx) => { completionContext = ctx; });
   pi.registerCommand("access", {
@@ -1483,13 +1602,13 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE) {
       const sensitive = isSensitivePath(target);
       const root = grantRootForPath(target);
       pi.events.emit("herdr:blocked", { active: true, label: "Directory access approval required", scope: "root" });
-      let choice: string | undefined;
+      let race: PromptRaceResult<string | undefined>;
+      const choices = sensitive
+        ? ["Deny", "Allow once", "Allow for this session"]
+        : ["Deny", "Allow once", "Allow for this session", "Allow permanently"];
       try {
         const promptTitle = `Allow directory access to ${root}?\nCommand: ${String((input as { command: string }).command)}\nDestructive-command checks remain enabled.`;
-        const choices = sensitive
-          ? ["Deny", "Allow once", "Allow for this session"]
-          : ["Deny", "Allow once", "Allow for this session", "Allow permanently"];
-        choice = await raceRemotePrompt(
+        race = await raceRemotePrompt(
           pi.events,
           "Directory access",
           promptTitle,
@@ -1500,6 +1619,24 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = ACCESS_FILE) {
       } finally {
         pi.events.emit("herdr:blocked", { active: false, scope: "root" });
       }
+      if (telemetryFile) {
+        appendPromptTelemetry(
+          {
+            ts: new Date().toISOString(),
+            session_id: ctx.sessionManager.getSessionId(),
+            profile: currentSandboxProfile(),
+            cwd: ctx.cwd,
+            source: "directory-access",
+            target: root,
+            options: choices,
+            answer: race.value ?? null,
+            latency_ms: race.latencyMs,
+            channel: race.channel,
+          },
+          telemetryFile,
+        );
+      }
+      const choice = race.value;
       if (choice === "Allow permanently" && !sensitive) updateAccessRoots(file, root, true);
       else if (choice === "Allow for this session") saveSessionAccess(pi, ctx, root, true);
       else if (choice === "Allow once") once.push(root);
@@ -1531,7 +1668,8 @@ export function guardedShellCall(
 }
 
 export default function dcgGuard(pi: ExtensionAPI): void {
-  const directoryAccess = registerDirectoryAccess(pi);
+  const telemetryFile = defaultTelemetryFile();
+  const directoryAccess = registerDirectoryAccess(pi, ACCESS_FILE, telemetryFile);
   const ownership: GitOwnership = {
     managedRoots: new Map(),
     repoRoots: new Map(),
@@ -1569,7 +1707,16 @@ export default function dcgGuard(pi: ExtensionAPI): void {
     if (!refreshedOwnership && decision.ruleId && EXEMPTED_GIT_RULES.has(decision.ruleId)) {
       await refreshGitOwnership(ownership, ctx.cwd, ctx.sessionManager.getSessionId());
     }
-    decision = await applyUserApproval(decision, command, ctx, pi.events, dcgDecision, ownership);
+    decision = await applyUserApproval(
+      decision,
+      command,
+      ctx,
+      pi.events,
+      dcgDecision,
+      ownership,
+      gitCheckout,
+      telemetryFile,
+    );
     if (decision.deny) return { block: true, reason: decision.reason };
   });
 }

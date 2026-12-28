@@ -106,6 +106,13 @@ describe("question-broker Pi extension", () => {
       selected: ["Staging"],
       custom: "canary first",
     });
+
+    const autopilot = mapBrokerAnswersToAskResult(
+      SAMPLE_QUESTIONS,
+      [{ header: "Deploy target", selectedOptions: ["Staging"] }],
+      true,
+    );
+    expect(autopilot.autopilot).toBe(true);
   });
 
   test("resolves local TUI when remote Unharness answer wins the race", async () => {

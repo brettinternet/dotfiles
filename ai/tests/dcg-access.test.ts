@@ -31,6 +31,7 @@ function fixture() {
   const third = join(base, "third");
   for (const path of [cwd, outside, third]) mkdirSync(path);
   const file = join(base, "access.json");
+  const telemetryFile = join(base, "telemetry", "prompts.jsonl");
   const entries: ReturnType<Context["sessionManager"]["getEntries"]> = [];
   const notifications: string[] = [];
   const choices: Array<string | undefined> = [];
@@ -69,7 +70,7 @@ function fixture() {
       },
     },
   };
-  let check = registerDirectoryAccess(api, file);
+  let check = registerDirectoryAccess(api, file, telemetryFile);
   void start(undefined, ctx);
   return {
     base,
@@ -77,6 +78,7 @@ function fixture() {
     outside,
     third,
     file,
+    telemetryFile,
     ctx,
     choices,
     prompts,
@@ -87,14 +89,15 @@ function fixture() {
     command: (args: string) => handler(args, ctx),
     complete: (prefix: string) => complete(prefix)?.map((item) => item.value) ?? [],
     reload: () => {
-      check = registerDirectoryAccess(api, file);
+      check = registerDirectoryAccess(api, file, telemetryFile);
       void start(undefined, ctx);
     },
     switchSession: () => {
       sessionId = "session-two";
     },
     dispose() {
-      for (const path of [file, `${file}.pending`]) if (existsSync(path)) unlinkSync(path);
+      for (const path of [file, `${file}.pending`, telemetryFile]) if (existsSync(path)) unlinkSync(path);
+      if (existsSync(join(base, "telemetry"))) rmdirSync(join(base, "telemetry"));
       for (const path of [cwd, outside, third, base]) rmdirSync(path);
     },
   };
@@ -269,6 +272,27 @@ describe("directory access", () => {
       f.choices.push("Deny");
       expect((await f.check("rg needle /etc/hosts")).deny).toBe(true);
       expect(f.offeredOptions[1]).not.toContain("Allow permanently");
+
+      // Prompt telemetry records snapped root without leaking the command, plus cancelled prompts.
+      f.choices.push(undefined);
+      expect((await f.check(`cd "${f.third}" && echo TOP_SECRET_TOKEN`)).deny).toBe(true);
+      const rawTelemetry = readFileSync(f.telemetryFile, "utf8");
+      expect(rawTelemetry).not.toContain("TOP_SECRET_TOKEN");
+      const records = rawTelemetry.trim().split("\n").map((line) => JSON.parse(line));
+      expect(records).toHaveLength(3);
+      expect(records[0]).toMatchObject({
+        session_id: "session-one",
+        source: "directory-access",
+        target: f.outside,
+        answer: "Allow permanently",
+        channel: "tui",
+      });
+      expect(records[2]).toMatchObject({
+        source: "directory-access",
+        target: f.third,
+        answer: null,
+        channel: "cancelled",
+      });
     } finally {
       rmdirSync(subA);
       rmdirSync(subB);

@@ -14,8 +14,10 @@ import {
   localDestructiveTargetDecision,
   requiresIncompleteAnalysisApproval,
   resetGitOwnership,
+  safeCommandTarget,
   verifyCheckoutOwnership,
 } from "../pi/extensions/dcg-guard";
+import { readFileSync, statSync } from "node:fs";
 
 const home = "/Users/example";
 const repoKey = "/Users/example/project/.git";
@@ -1180,5 +1182,149 @@ describe("dcg user approval", () => {
     });
     expect(destructive).not.toBeNull();
     expect(localDestructiveTargetDecision(destructive!.command).deny).toBe(true);
+  });
+});
+
+describe("prompt telemetry", () => {
+  test("redacts raw command bodies and secrets in safeCommandTarget", () => {
+    expect(safeCommandTarget("API_KEY=sk-secret-123 git -C /tmp/repo push --force origin main")).toBe("git push");
+    expect(safeCommandTarget("GH_TOKEN=ghp_abc gh repo delete owner/repo --yes")).toBe("gh repo");
+    expect(safeCommandTarget("ssh harambe 'TOKEN=supersecret deploy.sh'")).toBe("ssh");
+    expect(safeCommandTarget("/usr/bin/python3 - <<'PY'\nsecret = 'hunter2'\nPY")).toBe("python3");
+  });
+
+  test("records dcg prompts with 0700/0600 permissions, redacts secrets, and tags autopilot/remote/tui", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dcg-telemetry-"));
+    const stateDir = join(dir, "pi-dcg");
+    const telemetryFile = join(stateDir, "prompts.jsonl");
+    const prevProfile = process.env.PI_SANDBOX_PROFILE;
+    process.env.PI_SANDBOX_PROFILE = "dev";
+    try {
+      const blocked = {
+        deny: true,
+        reason: "force push requires explicit user approval.",
+        ruleId: "core.git:force-push",
+      };
+      const secretCmd = "API_KEY=sk-live-secret git push --force origin main";
+      await applyUserApproval(
+        blocked,
+        secretCmd,
+        {
+          hasUI: true,
+          cwd: "/Users/example/repo",
+          sessionManager: { getSessionId: () => "sess-1" },
+          ui: { confirm: async () => true },
+        },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        telemetryFile,
+      );
+
+      // Remote autopilot resolution
+      const incomplete = {
+        deny: true,
+        reason: "Incomplete [dcg:analysis_incomplete]",
+        source: "analysis_incomplete",
+      };
+      await applyUserApproval(
+        incomplete,
+        "ssh harambe 'echo SECRET_BODY'",
+        {
+          hasUI: true,
+          cwd: "/Users/example/repo",
+          sessionManager: { getSessionId: () => "sess-1" },
+          ui: {
+            confirm: async (_t, _m, opts) =>
+              await new Promise<boolean>((resolve) => {
+                opts?.signal?.addEventListener("abort", () => resolve(false));
+              }),
+          },
+        },
+        {
+          emit(event, value) {
+            if (event === "ask-user-question:open") {
+              const payload = value as {
+                resolveRemote: (res: {
+                  cancelled: boolean;
+                  autopilot?: boolean;
+                  answers: Array<{ selected: string[] }>;
+                }) => boolean;
+              };
+              queueMicrotask(() => {
+                payload.resolveRemote({
+                  cancelled: false,
+                  autopilot: true,
+                  answers: [{ selected: ["Allow once"] }],
+                });
+              });
+            }
+          },
+        },
+        undefined,
+        undefined,
+        undefined,
+        telemetryFile,
+      );
+
+      expect(statSync(stateDir).mode & 0o777).toBe(0o700);
+      expect(statSync(telemetryFile).mode & 0o777).toBe(0o600);
+
+      const raw = readFileSync(telemetryFile, "utf8");
+      expect(raw).not.toContain("sk-live-secret");
+      expect(raw).not.toContain("SECRET_BODY");
+      expect(raw).not.toContain("harambe");
+
+      const lines = raw.trim().split("\n").map((line) => JSON.parse(line));
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatchObject({
+        session_id: "sess-1",
+        profile: "dev",
+        cwd: "/Users/example/repo",
+        source: "dcg:core.git:force-push",
+        target: "git push",
+        options: ["Deny", "Allow once"],
+        answer: "Allow once",
+        channel: "tui",
+      });
+      expect(typeof lines[0].ts).toBe("string");
+      expect(typeof lines[0].latency_ms).toBe("number");
+
+      expect(lines[1]).toMatchObject({
+        session_id: "sess-1",
+        profile: "dev",
+        source: "dcg:analysis_incomplete",
+        target: "ssh",
+        answer: "Allow once",
+        channel: "autopilot",
+      });
+
+      // Refuses symlink telemetry target without breaking the guard.
+      const symlinkTarget = join(dir, "real.txt");
+      const linkPath = join(dir, "link.jsonl");
+      writeFileSync(symlinkTarget, "keep");
+      symlinkSync(symlinkTarget, linkPath);
+      const res = await applyUserApproval(
+        blocked,
+        "git push --force",
+        {
+          hasUI: true,
+          cwd: "/Users/example/repo",
+          ui: { confirm: async () => false },
+        },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        linkPath,
+      );
+      expect(res.deny).toBe(true);
+      expect(readFileSync(symlinkTarget, "utf8")).toBe("keep");
+    } finally {
+      if (prevProfile === undefined) delete process.env.PI_SANDBOX_PROFILE;
+      else process.env.PI_SANDBOX_PROFILE = prevProfile;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Summarize Pi prompt telemetry from ~/.local/state/pi-dcg/prompts.jsonl."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import statistics
+import sys
+
+DEFAULT_TELEMETRY_PATH = Path.home() / ".local/state/pi-dcg/prompts.jsonl"
+LOW_LATENCY_REVIEW_MS = 2000
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Summarize Pi interactive prompt telemetry by source, approval rate, and latency.",
+    )
+    parser.add_argument(
+        "--file",
+        type=Path,
+        default=Path(os.environ.get("PI_DCG_TELEMETRY_FILE") or DEFAULT_TELEMETRY_PATH),
+        help=f"JSONL telemetry file (default: {DEFAULT_TELEMETRY_PATH})",
+    )
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument(
+        "--days",
+        type=int,
+        default=7,
+        help="lookback window in days (default: 7)",
+    )
+    window.add_argument(
+        "--all",
+        action="store_true",
+        help="include all recorded prompts regardless of timestamp",
+    )
+    parser.add_argument(
+        "--profile",
+        help="filter to a specific sandbox profile (e.g. dev, worker, unsandboxed)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print machine-readable JSON summary",
+    )
+    args = parser.parse_args(argv)
+    if not args.all and args.days <= 0:
+        parser.error("--days must be a positive integer")
+    return args
+
+
+def parse_timestamp(raw: object) -> dt.datetime | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def is_approved(record: dict[str, object]) -> bool:
+    answer = record.get("answer")
+    channel = record.get("channel")
+    if channel == "cancelled" or not isinstance(answer, str):
+        return False
+    return answer.startswith("Allow")
+
+
+def human_latency(record: dict[str, object]) -> float | None:
+    if record.get("channel") in ("autopilot", "cancelled"):
+        return None
+    latency = record.get("latency_ms")
+    if isinstance(latency, (int, float)) and not isinstance(latency, bool) and latency >= 0:
+        return float(latency)
+    return None
+
+
+def summarize(
+    records: list[tuple[dt.datetime, dict[str, object]]],
+    *,
+    window_days: int | None,
+    skipped: int,
+) -> dict[str, object]:
+    total = len(records)
+    if window_days is not None:
+        denom_days = float(window_days)
+    elif records:
+        dates = {ts.date() for ts, _ in records}
+        span = (max(dates) - min(dates)).days + 1
+        denom_days = float(max(span, 1))
+    else:
+        denom_days = 1.0
+
+    active_days = len({ts.date() for ts, _ in records})
+    channels: Counter[str] = Counter()
+    by_source: dict[str, list[dict[str, object]]] = defaultdict(list)
+    all_latencies: list[float] = []
+    all_approved = 0
+
+    for _, record in records:
+        channel = str(record.get("channel") or "unknown")
+        channels[channel] += 1
+        source = str(record.get("source") or "unknown")
+        by_source[source].append(record)
+        if is_approved(record):
+            all_approved += 1
+        latency = human_latency(record)
+        if latency is not None:
+            all_latencies.append(latency)
+
+    sources_out: list[dict[str, object]] = []
+    for source, items in sorted(by_source.items(), key=lambda pair: (-len(pair[1]), pair[0])):
+        count = len(items)
+        approved = sum(1 for item in items if is_approved(item))
+        rate = approved / count if count else 0.0
+        latencies = [lat for item in items if (lat := human_latency(item)) is not None]
+        median_ms = round(statistics.median(latencies)) if latencies else None
+        flags: list[str] = []
+        if count >= 2 and approved == count:
+            flags.append("100%-approved")
+        if median_ms is not None and median_ms < LOW_LATENCY_REVIEW_MS:
+            flags.append(f"fast(<{LOW_LATENCY_REVIEW_MS}ms)")
+        sources_out.append({
+            "source": source,
+            "count": count,
+            "per_day": round(count / denom_days, 2),
+            "approved": approved,
+            "approval_rate": round(rate, 4),
+            "median_latency_ms": median_ms,
+            "review_flags": flags,
+        })
+
+    return {
+        "window_days": window_days,
+        "span_days": denom_days,
+        "active_days": active_days,
+        "total": total,
+        "per_day": round(total / denom_days, 2) if total else 0.0,
+        "approved": all_approved,
+        "approval_rate": round(all_approved / total, 4) if total else None,
+        "median_latency_ms": round(statistics.median(all_latencies)) if all_latencies else None,
+        "channels": dict(sorted(channels.items())),
+        "skipped_lines": skipped,
+        "sources": sources_out,
+    }
+
+
+def format_table(summary: dict[str, object], file_path: Path) -> str:
+    total = int(summary["total"])
+    if total == 0:
+        extra = f" (skipped {summary['skipped_lines']} malformed lines)" if summary["skipped_lines"] else ""
+        return f"No prompts recorded in {file_path}{extra}."
+
+    window = f"last {summary['window_days']}d" if summary["window_days"] is not None else f"all ({int(summary['span_days'])}d span)"
+    rate_pct = f"{float(summary['approval_rate']) * 100:.1f}%" if summary["approval_rate"] is not None else "n/a"
+    med = f"{summary['median_latency_ms']}ms" if summary["median_latency_ms"] is not None else "n/a"
+    channels = ", ".join(f"{k}={v}" for k, v in summary["channels"].items())
+    lines = [
+        f"Prompts ({window}, {summary['active_days']} active days): {total} total ({summary['per_day']:.2f}/day), "
+        f"approved {summary['approved']}/{total} ({rate_pct}), human median {med}",
+        f"Channels: {channels}",
+    ]
+    if summary["skipped_lines"]:
+        lines.append(f"Skipped malformed lines: {summary['skipped_lines']}")
+    lines.append("")
+
+    rows = [
+        ("SOURCE", "COUNT", "/DAY", "APPROVED", "MEDIAN_MS", "REVIEW"),
+        *[
+            (
+                str(s["source"]),
+                str(s["count"]),
+                f"{float(s['per_day']):.2f}",
+                f"{s['approved']}/{s['count']} ({float(s['approval_rate']) * 100:.0f}%)",
+                f"{s['median_latency_ms']}" if s["median_latency_ms"] is not None else "n/a",
+                ",".join(s["review_flags"]) if s["review_flags"] else "-",
+            )
+            for s in summary["sources"]
+        ],
+    ]
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    for idx, row in enumerate(rows):
+        formatted = (
+            f"{row[0].ljust(widths[0])}  "
+            f"{row[1].rjust(widths[1])}  "
+            f"{row[2].rjust(widths[2])}  "
+            f"{row[3].rjust(widths[3])}  "
+            f"{row[4].rjust(widths[4])}  "
+            f"{row[5]}"
+        )
+        lines.append(formatted)
+        if idx == 0:
+            lines.append("  ".join("-" * w for w in widths))
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    cutoff = None if args.all else dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=args.days)
+
+    records: list[tuple[dt.datetime, dict[str, object]]] = []
+    skipped = 0
+    if args.file.exists():
+        with args.file.open(encoding="utf-8") as handle:
+            for raw_line in handle:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    skipped += 1
+                    continue
+                if not isinstance(item, dict):
+                    skipped += 1
+                    continue
+                ts = parse_timestamp(item.get("ts"))
+                if ts is None:
+                    skipped += 1
+                    continue
+                if cutoff is not None and ts < cutoff:
+                    continue
+                if args.profile is not None and item.get("profile") != args.profile:
+                    continue
+                records.append((ts, item))
+
+    summary = summarize(records, window_days=None if args.all else args.days, skipped=skipped)
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(format_table(summary, args.file))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
