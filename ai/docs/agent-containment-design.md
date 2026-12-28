@@ -1,12 +1,14 @@
 # Agent Containment & Boundary Gating Design
 
-Status: **Draft for review** (rev 3, 2026-12-28)
+Status: **Ready for implementation** (rev 4, 2026-12-28)
 
 Scope: Autonomous, low-friction safety controls for Pi (and sibling harnesses) across macOS (`baja`, `pdq`, `ps`) and Linux (`harambe`).
 
 Rev 2 changes: adds a threat model, replaces target-level boundary prompts with task envelopes, replaces the allow-default Seatbelt sketch with deny-default requirements after probing it, adds snapshot-based recovery and prompt telemetry, and reorders the rollout.
 
 Rev 3 changes: records the `@anthropic-ai/sandbox-runtime` evaluation (5.3), restates requirement 1 as an outcome, starts `worker` at a domain allowlist (Decision D), and corrects two rev 2 probe rows (`launchctl`, Herdr).
+
+Rev 4 changes: resolves Herdr OSC status reporting, SRT 0.0.84 `credentials.envVars` masking, `.env*` carve-outs, `allowLocalBinding`, and `dev` SSH/network mechanics from source; renames wrapper to `agent-sandbox` (`--sandbox`) to avoid collisions; adds concrete telemetry schema, snapshot guards, Git lockfile/snapshot paths, and Phase 3→4 rule-retirement sequencing.
 
 ## 1. Problem & Baseline
 
@@ -131,7 +133,7 @@ These crossings were 12 pushes and 5 repo renames in 30 days, so this row costs 
 
 ## 4. Trust Profiles
 
-Selected at launch via `ai/.bin/agent`, `backlog-supervise`, or `noon`.
+Selected at launch via `ai/.bin/agent --sandbox worker|dev|ops` (using `--sandbox`, not `--profile`, to avoid confusion with `pi-profile` model profiles), `backlog-supervise`, or `noon`, propagated as `PI_SANDBOX_PROFILE`.
 
 | | `worker` | `dev` (default) | `ops` (opt-in) |
 | --- | --- | --- | --- |
@@ -182,16 +184,17 @@ A denylist over an allow-default profile cannot keep up: credentials live in the
 
 1. **Outcome, not mechanism:** nothing under `$HOME` is readable except the workspace, `~/dev/me`, `~/.dotfiles`, and toolchain homes; nothing is writable except the profile's roots; Mach services and Unix sockets are unreachable unless the profile names them. The probe (5.1, 5.3) is the definition. A runtime may implement reads as allow, broad deny, then re-allow, as long as the probe passes.
 2. **Toolchains are read-only.** `~/.local/share/mise`, shims, and anything on `PATH` must not be writable; otherwise the next unsandboxed process (including `dcg` itself) runs agent-written code. Only package download caches are writable.
-3. **Git internals.** In a worktree, allow writes to `objects`, the worktree's own `worktrees/<name>` directory, its branch ref, and logs. `hooks` and `config` are read-only.
+3. **Git internals.** In a worktree, allow writes to `objects`, the worktree's own `worktrees/<name>` directory, `refs/heads/<branch>*` (covering `.lock` siblings), `refs/agent-snapshots/` (Decision E), `packed-refs*` (branch delete/rename), and `logs`. `hooks`, `config`, and `refs/heads/main` stay read-only.
 4. **Credential channels are per profile**, as in section 4: SSH agent socket, Keychain services, Docker socket, `launchd` job submission, AppleEvents.
-5. **Herdr control socket.** `hc run` asks an unsandboxed daemon to start a command, so the socket is either denied in `worker` or Herdr applies the caller's profile to anything it launches. The socket was reachable under the rev 1 sketch and denied under the 5.3 settings. Whether a whole-process `worker` can report status without it is a Phase 1 question.
+5. **Herdr control socket & broker interaction.** `hc run` and `herdr_job` ask an unsandboxed daemon to start a command, so the socket stays denied in `worker`. Verified in `pi-extensions/extensions/agent-state/index.ts`: `pi-agent-state` emits OSC 7501/7577 directly on stdout when `isTTY === true`, so **Herdr status and resume reporting work without the socket**. Because `question-broker.ts` (`hasLiveSupervisorParent`) falls back to `false` on socket errors, `worker` must also set `AGENT_BROKER_ENABLED=0` so it never escalates to the HTTP broker. In `dev`, `herdr_job action=start` runs via `herdr-core` (`pi-extensions/extensions/herdr-jobs/runner.ts`), so Phase 3 must wrap its command with `agent-sandbox` (or have `herdr-core` apply the caller's sandbox).
 6. **Environment scrub** before spawn: drop provider keys and tokens unless the profile or envelope names them.
-7. **Other repos' `.env*` denied**, the active workspace's `.env` and `.env.local` allowed (worktree-local ports and scratch database URLs, per `ai/README.md`).
-8. **Linux parity** with `bwrap`: `--unshare-all` plus selective network, `--die-with-parent`, `--new-session`, and bind mounts instead of `--ro-bind / /`.
+7. **Other repos' `.env*` denied**, the active workspace's `.env` and `.env.local` allowed (worktree-local ports and scratch database URLs, per `ai/README.md`). Verified in SRT 0.0.84 (`lateReadDenyFilters` in `macos-sandbox-utils.js`): glob denies under `~/dev/me` are re-emitted after `allowRead: ["~/dev/me"]` with explicit `allowRead` entries carved out automatically; deny both `~/dev/me/*/.env*` and `~/dev/me/*/.worktrees/*/.env*` so sibling worktrees are covered.
+8. **Pi state isolation in whole-process `worker`.** Pi writes sessions, `models-store.json`, `crashes.json`, and caches under `~/.pi/agent/`. Do not make `~/.pi/agent/` writable; either point `worker` at a per-run temp `PI_CODING_AGENT_DIR` (with read-only links to config/extensions) or allow writes strictly to `~/.pi/agent/sessions/<project>/` and temp.
+9. **Linux parity** with `bwrap`: `--unshare-all` plus selective network, `--die-with-parent`, `--new-session`, and bind mounts instead of `--ro-bind / /`.
 
 ### 5.3 Implementation
 
-Use `@anthropic-ai/sandbox-runtime` (SRT). `pi-sandbox` generates its settings per profile and scrubs the environment; it does not carry its own Seatbelt or `bwrap` profile.
+Use `@anthropic-ai/sandbox-runtime` (SRT). `ai/.bin/agent-sandbox` (named `agent-sandbox`, not `pi-sandbox`, because `~/dev/me/pi-extensions/bin/pi-sandbox` already exists for `colima-sandbox`) generates SRT settings per profile and scrubs the environment; it does not carry its own Seatbelt or `bwrap` profile.
 
 #### Evaluation (SRT 0.0.84, macOS, `baja`, shell-subprocess mode)
 
@@ -243,12 +246,19 @@ From `src/sandbox/macos-sandbox-utils.ts`:
 - **`$TMPDIR`** (`/private/var/folders`) must be writable or `mktemp` fails.
 - **Reads outside `$HOME` stay open** (system paths, mounted volumes). Add any volume that holds secrets to `denyRead`.
 
-#### Not yet tested
+#### Additional capabilities & constraints verified in SRT 0.0.84 source
 
-- **Linux.** `bwrap` on `harambe`. Per the README it needs `bubblewrap` and `socat`, and Unix-socket blocking relies on seccomp.
-- **Whole-process Pi.** Running Pi itself inside SRT needs the provider API domain, the session directory, and the broker endpoint. Allowing the Herdr socket for status would reopen `hc run` (requirement 5).
-- **`dev` and SSH.** Plain `ssh` does not use SRT's SOCKS proxy, and `dev` runs about 46 SSH commands a day. The likely answer is to run `dev` with network restriction off: sockets and network are open, which section 4 already grants `dev`, while file and Mach confinement remain. Whether the settings format permits that is unverified.
-- **Worktree Git layout.** `denyWrite` on `hooks` and `config` was tested on a primary checkout only (requirement 3).
+- **Built-in env credential masking (`credentials.envVars`).** SRT 0.0.84 supports `{ name, mode: "mask", injectHosts: [...] }` with TLS termination and automatically injects `CA_TRUST_VARS` (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, etc.). Inside a whole-process `worker`, Pi and its subprocesses only see a per-session sentinel; the host proxy swaps sentinel → real token strictly on TLS egress to `injectHosts`. (File masking degrades to `deny` on macOS, so pass `worker` credentials via masked env vars, and verify Bun honors `NODE_EXTRA_CA_CERTS`/`SSL_CERT_FILE` in the Phase 1 spike.)
+- **Loopback servers (`network.allowLocalBinding`).** Defaults to `false`. Workers running `hum`, local test HTTP servers, or `playwright-cli` need `allowLocalBinding: true` on macOS. Caveat from SRT's schema: on macOS `allowLocalBinding: true` also allows connecting to host localhost listeners (e.g. Chrome DevTools `:9222`); on Linux `bwrap` uses an isolated network namespace so loopback does not see host services.
+- **`dev` and SSH (`network` required by CLI schema).** `SandboxRuntimeConfigSchema` requires `network.allowedDomains` in `srt --settings`, so the CLI always enables `needsNetworkRestriction`. Two concrete options for Phase 3 (`dev` shell-tool boundary):
+  1. **Preferred — library mode in Pi extension:** call `SandboxManager` directly (like Pi's bundled `examples/extensions/sandbox/index.ts`, overriding `bash` via `createBashTool` or `tool_call` wrapping) with `allowedDomains: undefined`, which skips the proxy and emits `(allow network*)` while retaining SRT's `(deny default)` Mach and filesystem confinement.
+  2. **Alternative — `srt` CLI + proxy:** set `allowAllUnixSockets: true` + `allowLocalBinding: true` and route `ssh` via `ProxyCommand` through SRT's mux proxy (supports HTTP CONNECT and SOCKS5 on the same port).
+
+#### Remaining spikes for Phase 1 / Phase 3
+
+- **Linux (`bwrap` on `harambe`).** Confirm `bubblewrap` and `socat` versions and run the probe table on `harambe`.
+- **Whole-process Pi in `worker`.** Verify Pi runs cleanly with isolated `PI_CODING_AGENT_DIR` (req 8), `AGENT_BROKER_ENABLED=0` (req 5), and Bun trusting SRT's `CA_TRUST_VARS` for masked provider keys (`credentials.envVars`).
+- **Worktree Git layout.** Verify `allowWrite` + `denyWrite` against a real `.worktrees/<name>` checkout and `$GIT_COMMON_DIR` (req 3), including `git commit`, `git branch -D`, and snapshot ref writes.
 - **Like-for-like escapes.** AppleEvents and `open -a` were attempted under SRT only, to avoid launching apps or permission dialogs from the allow-default profile.
 
 Acceptance stays mechanical: both probe tables become one test, and every row except workspace access and tool usability must report denied in `worker`.
@@ -296,31 +306,50 @@ Rev 2 started at L1 to avoid allowlist upkeep; the evaluation showed the allowli
 
 ### Decision E: snapshots instead of destructive-Git prompts
 
-Before a working-tree-discarding Git command, the guard records the tree, including untracked non-ignored files, as a commit under `refs/agent-snapshots/<session>/<n>` (temporary index + `commit-tree`; `git stash create` alone skips untracked files). For branch force-deletion it records the branch tip. The command then runs without a prompt, and the tool result names the snapshot ref.
+Before a working-tree-discarding Git command, the guard records the tree, including untracked non-ignored files, as a commit under `refs/agent-snapshots/<sanitized-session>/<n>` (temporary index via `GIT_INDEX_FILE` + `git write-tree` + `git commit-tree`; `git stash create` alone skips untracked files). For branch force-deletion it records the branch tip. The command then runs without a prompt, and the tool result names the snapshot ref.
 
 - Replaces the `core.git:*` prompt class (~75 denials before `8e093e5` across `checkout-discard`, `checkout-ref-discard`, `stash-drop`, `reset-hard`).
+- **Scope & size guard:** For path-scoped discards (`git checkout -- <paths>`, `git restore <paths>`), snapshot only the targeted paths. For full-tree discards (`reset --hard`, `clean`), check untracked non-ignored size first; if it exceeds a cap (e.g. 50 MB of build/test artifacts), skip auto-snapshot and fall back to prompting rather than stalling or bloating `.git/objects`.
 - Ignored files are not covered; that is why `rm` → `trash` and the `clean -x` block remain.
-- Snapshot refs are pruned by age.
+- Snapshot refs live outside `refs/heads/` and `refs/tags/` (so `git push` never pushes them) and are pruned by age (e.g. 14 days).
 
 ### Decision F: retire Ring 1 rules that Ring 0 subsumes
+
+`dcg` has no built-in `--profile` flag, so `dcg-guard.ts` selects `DCG_CONFIG` based on `PI_SANDBOX_PROFILE`: `ai/dcg/sandboxed.toml` for `worker` (and `dev` once Phase 4 lands) vs `ai/dcg/config.toml` for `ops`/unsandboxed.
 
 In sandboxed profiles, writes outside the allowed roots fail in the kernel, so these stop earning their false positives:
 
 | Rule family | Sandboxed profiles |
 | --- | --- |
-| `core.filesystem:redirect-truncate-*`, `truncate-zero-root-home`, `mv-sensitive-source-root-home`, `credential-file-write` | Retire. `redirect-truncate-dynamic-path` alone is 15 of the 52 post-fix denials. |
-| `heredoc.*` unverified, `eval-dynamic`, `process-substitution`, `evaluation-deadline` | `warn`. Their purpose is catching hidden writes, which are now confined and snapshotted. |
+| `core.filesystem:redirect-truncate-*`, `truncate-zero-root-home`, `mv-sensitive-source-root-home`, `credential-file-write` | Retire in `sandboxed.toml`. `redirect-truncate-dynamic-path` alone is 15 of the 52 post-fix denials. |
+| `heredoc.*` unverified, `eval-dynamic`, `process-substitution`, `evaluation-deadline` | `warn` in `worker`. **Sequencing guard for `dev`:** because `dev` keeps `SSH_AUTH_SOCK`, Keychain, and Docker, keep `heredoc.posix:pipeline-consumer` and `requiresIncompleteAnalysisApproval` active in `dev` until Phase 4's Ring 2 envelope gate ships. |
 | `core.git:*` working-tree discards | Snapshot, then allow (Decision E). |
-| `rm` → `trash`, variable-derived deletions, unrecoverable Git | Keep. |
+| `rm` → `trash`, variable-derived deletions, unrecoverable Git | Keep everywhere. |
 
-Unsandboxed `ops` keeps today's rules. Guidance that exists only to dodge retired rules can then leave the agent instructions.
+Unsandboxed `ops` keeps `ai/dcg/config.toml`. Guidance that exists only to dodge retired rules can then leave `ai/AGENTS.md` once Phase 3/4 ships (and Phase 4 should add a 1-line note in `ai/AGENTS.md` to prefer literal `ssh <host>` calls over `for h in ...; do ssh "$h"` loops).
 
 ### Decision G: prompt telemetry
 
-Every prompt appends one JSON line: time, session, profile, source (`directory-access`, `dcg:<rule>`, `boundary:<kind>`), target, options offered, answer, answer latency, and channel (TUI, remote, autopilot).
+Every interactive prompt in `dcg-guard.ts` (directory access, `dcg` approval, and future Ring 2 boundary prompts) appends one JSON line to `~/.local/state/pi-dcg/prompts.jsonl` (directory `0700`, file `0600`):
 
+```json
+{
+  "ts": "2026-12-28T17:42:10.123Z",
+  "session_id": "01a2...",
+  "profile": "dev",
+  "cwd": "/Users/brett/dev/me/agent",
+  "source": "directory-access | dcg:<rule_id> | boundary:<kind>",
+  "target": "/Users/brett/dev/me/homelab",
+  "options": ["Deny", "Allow once", "Allow for this session", "Allow permanently"],
+  "answer": "Allow permanently",
+  "latency_ms": 1420,
+  "channel": "tui | remote | cancelled"
+}
+```
+
+- Omit raw command bodies (or store only a redacted summary / `rule_id` + `target`) so secrets never land in the log.
 - Makes every exit criterion below measurable.
-- Any source with repeated prompts and a 100% approval rate, or a median answer time under a couple of seconds, is reviewed monthly: automate it, retire it, or justify it.
+- Any source with repeated prompts and a 100% approval rate, or a median `latency_ms` under ~2,000 ms, is reviewed monthly: automate it, retire it, or justify it.
 
 ---
 
@@ -328,7 +357,7 @@ Every prompt appends one JSON line: time, session, profile, source (`directory-a
 
 1. **Host classification.** Which of `harambe`, `pdq`, `ps`, `sienna` belong in default `dev` envelopes, and which stay lease-only under `ops`?
 2. **Remote rulesets.** Enable force-push and deletion protection on `main` and tags where the GitHub plan allows it.
-3. **Provider credential in `worker`.** A whole-process sandbox makes Pi's provider credential readable by its tool subprocesses. Start with a dedicated spend-capped key; a host-side proxy that injects the key is the stricter follow-up.
+3. **Provider credential in `worker`.** Use SRT 0.0.84's built-in `credentials.envVars` (`mode: "mask"`, `injectHosts`) so neither Pi nor its subprocesses ever see the real key, paired with a dedicated spend-capped key for defense-in-depth (verify Bun + `CA_TRUST_VARS` in Phase 1).
 4. **Docker.** Colima mounts `$HOME` writable, so any profile with the Docker socket can read the secret files Ring 0 denies. Narrow the mounts to the dev tree before relying on `dev`'s secret-file denial. Workers stay denied by default; if they need containers, accept that a container can still write to other checkouts.
 
 ---
@@ -337,12 +366,12 @@ Every prompt appends one JSON line: time, session, profile, source (`directory-a
 
 | Component | Path | Role |
 | --- | --- | --- |
-| Sandbox wrapper | `.dotfiles/ai/.bin/pi-sandbox` *(new)* | Generates SRT settings from `WORKSPACE_ROOT` + `PROFILE` + the machine's toolchain homes, scrubs the environment, execs `srt` |
-| Sandbox probe | `.dotfiles/ai/tests/` *(new)* | The 5.1 and 5.3 probe tables as one executable test |
-| Agent launcher | `.dotfiles/ai/.bin/agent` | `--profile worker\|dev\|ops`, environment scrub |
-| Supervised loops | `.dotfiles/ai/.agents/commands/backlog-supervise.md`, `.dotfiles/ai/noon/pr-agents.yaml` | Launch with `--profile worker` |
-| Pi guard extension | `.dotfiles/ai/pi/extensions/dcg-guard.ts` | Snapshots, boundary classification, local envelope check, file-tool path check, prompt log |
-| `dcg` policy | `.dotfiles/ai/dcg/config.toml` | Per-profile rule retirement |
+| Sandbox wrapper | `.dotfiles/ai/.bin/agent-sandbox` *(new)* | Generates SRT settings from `WORKSPACE_ROOT` + `PI_SANDBOX_PROFILE` + the machine's toolchain homes, scrubs env / configures `credentials.envVars`, execs `srt` |
+| Sandbox probe | `.dotfiles/ai/tests/test_agent_sandbox.py` *(new)* | The 5.1 and 5.3 probe tables as one executable test (runs on macOS + Linux) |
+| Agent launcher | `.dotfiles/ai/.bin/agent` | `--sandbox worker\|dev\|ops`, sets `PI_SANDBOX_PROFILE`, `AGENT_BROKER_ENABLED=0` for `worker`, scrubs env |
+| Supervised loops | `.dotfiles/ai/.agents/commands/backlog-supervise.md`, `.dotfiles/ai/noon/pr-agents.yaml` | Launch with `--sandbox worker` |
+| Pi guard extension | `.dotfiles/ai/pi/extensions/dcg-guard.ts` | Prompt telemetry (`prompts.jsonl`), snapshots, `DCG_CONFIG` selection, boundary classification, local envelope check, file-tool path check |
+| `dcg` policy | `.dotfiles/ai/dcg/config.toml`, `.dotfiles/ai/dcg/sandboxed.toml` *(new)* | Unsandboxed (`ops`) vs sandboxed (`worker`/`dev`) rule sets |
 | Broker bridge | `.dotfiles/ai/pi/extensions/question-broker.ts` | Forwards `boundary` facts with prompts |
 | Broker policy engine | `~/dev/me/agent/src/herdr/approval-rules.ts`, `approval-grants.ts` | Boundary-scoped session grants and `ops` leases |
 
@@ -352,10 +381,10 @@ Every prompt appends one JSON line: time, session, profile, source (`directory-a
 
 | Phase | Deliverables | Exit criteria |
 | --- | --- | --- |
-| **0. Measure** | Prompt log (Decision G). One-week baseline. | Prompts per day by source are known, including directory access. |
-| **1. `worker` sandbox** | SRT settings generator, probe test, Linux and whole-process spikes (5.3), sandbox wired into `agent`, `backlog-supervise`, `noon`. | A worker completes implement + verify with 0 prompts, and every probe row except workspace writes reports denied. |
-| **2. Recover, don't ask** | Snapshots (Decision E), rule retirement (Decision F) for `worker`. | `dcg`-sourced prompts in sandboxed sessions are 0; a discarded file is restored from a snapshot ref in a test. |
-| **3. `dev` shell sandbox** | Sandbox `bash` / `herdr_job` subprocesses, SSH/network mode decision (5.3), file-tool path check, environment scrub, rule retirement for `dev`. | Directory-access and `dcg` prompts in `dev` fall below 1/day in the log. |
-| **4. Envelope gate** | Boundary facts, seeded per-repo envelopes, irreversible-only prompts, remote rulesets, `ops` leases. | Boundary prompts are under 1/day median for a week, and every irreversible crossing in that week either prompted or was rejected by the remote. |
+| **0. Measure** | Append-only prompt telemetry (`~/.local/state/pi-dcg/prompts.jsonl`, Decision G) for directory-access and `dcg` prompts in `dcg-guard.ts`, plus a tiny summary command/script. One-week baseline. | Prompts per day by `source`, approval rate, and median `latency_ms` are measured, including directory access. |
+| **1. `worker` sandbox** | `ai/.bin/agent-sandbox` (SRT generator + `credentials.envVars` masking + `.env*` carve-outs + isolated `PI_CODING_AGENT_DIR` + `AGENT_BROKER_ENABLED=0`), executable probe test (`5.1` + `5.3` + worktree Git layout + `mise exec`), Linux `harambe` verification, wired into `agent --sandbox worker`, `backlog-supervise`, `noon`. | A worker completes implement + verify with 0 prompts, OSC status works in Herdr without the socket, and every probe row except workspace access and tool usability reports denied. |
+| **2. Recover, don't ask** | Git snapshots with scope/size guard (`refs/agent-snapshots/<session>/<n>`, Decision E) and `ai/dcg/sandboxed.toml` rule retirement (Decision F) for `worker`. | `dcg`-sourced prompts in `worker` sessions are 0; a discarded tracked + untracked file is restored from a snapshot ref in an automated test; oversized untracked dirs fall back cleanly. |
+| **3. `dev` shell sandbox** | Wrap `bash` (via `SandboxManager` library mode or `agent-sandbox`) and `herdr_job action=start` subprocesses, add `read`/`edit`/`write` sensitive-path + write-root check in `dcg-guard.ts`, env scrub, retire filesystem rules for `dev` (keeping `pipeline-consumer` + `requiresIncompleteAnalysisApproval` until Phase 4). | Directory-access and `dcg` prompts in `dev` fall below 1/day in `prompts.jsonl`, and `ssh` + `hum` + `mise` work without friction. |
+| **4. Envelope gate** | Boundary classifier (`kind`, `target`, `irreversible`), seeded per-repo envelopes (from 30d history, outside sandbox-writable paths), irreversible-only prompts, retire remaining `dev` heredoc heuristics, GitHub remote rulesets, `ops` TTL leases, `AGENTS.md` literal-host note. | Boundary prompts are under 1/day median for a week in `prompts.jsonl`, and every irreversible crossing either prompted or was rejected by the remote. |
 
 Phases 1 and 2 are where unattended autonomy improves, and about 41% of commands already run in worktrees. Phase 4 comes last because it adds a gate over traffic that is silent today, and it is only safe to add once envelopes are seeded and prompts are measured.
