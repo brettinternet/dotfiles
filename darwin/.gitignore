@@ -16,6 +16,7 @@ hk.local.pkl
 CLAUDE.local.md
 AGENTS.local.md
 **/.claude/settings.local.json
+**/.claude/.cc-writes/
 .pi/mcp.json
 
 # System
