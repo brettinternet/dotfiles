@@ -7,8 +7,9 @@ if [[ -z "$LANG" && -z "$LC_ALL" ]]; then
   export LANG=en_US.UTF-8
 fi
 
-mise_shims="$HOME/.local/share/mise/shims"
-if [[ -d "$mise_shims" && ":$PATH:" != *":$mise_shims:"* ]]; then
-  export PATH="$mise_shims:$HOME/.local/bin:$PATH"
-fi
-unset mise_shims
+for _zshenv_dir in "$HOME/.local/share/mise/shims" "$HOME/.local/bin" "$HOME/.bin"; do
+  if [[ -d "$_zshenv_dir" && ":$PATH:" != *":$_zshenv_dir:"* ]]; then
+    export PATH="$_zshenv_dir:$PATH"
+  fi
+done
+unset _zshenv_dir

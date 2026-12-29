@@ -21,10 +21,16 @@ fi
 
 _profile_prepend_path() {
   if [ -n "$1" ]; then
-    case ":$PATH:" in
-      *":$1:"*) ;;
-      *) PATH="$1:$PATH" ;;
-    esac
+    PATH=":$PATH:"
+    while :; do
+      case "$PATH" in
+        *":$1:"*) PATH="${PATH%%":$1:"*}:${PATH#*":$1:"}" ;;
+        *) break ;;
+      esac
+    done
+    PATH="${PATH#:}"
+    PATH="${PATH%:}"
+    PATH="$1${PATH:+:$PATH}"
   fi
 }
 
