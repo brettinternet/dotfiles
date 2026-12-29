@@ -45,7 +45,6 @@ import shutil
 import signal
 import sys
 import time
-from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "base/lib"))
 from herdr_launch import (
@@ -73,11 +72,19 @@ PI_LAUNCHERS_PATH = Path(__file__).resolve().parents[1] / "pi/launchers.json"
 SANDBOX_CONFIG_FALLBACK = Path(__file__).resolve().parents[1] / "pi/sandbox.json"
 # Commands excluded from Claude Code's built-in Bash sandbox in dev/ops when invoked
 # standalone. Git worktree commands require exclusion because Claude Code hard-denies
-# writes to .git/worktrees inside its sandbox. Compound/piped gh and bl calls still run
-# inside the sandbox, where SSL_CERT_FILE=/etc/ssl/cert.pem handles Go TLS verification
-# without enabling enableWeakerNetworkIsolation / com.apple.trustd.agent.
+# writes to .git/worktrees inside its sandbox; commit/merge/rebase/tag commands require
+# exclusion when repos use GPG signing (MacGPG2 / pinentry-mac). Compound or `git -C`
+# commands still run inside the sandbox (with auto-mode unsandboxed fallback allowed in
+# dev/ops) where SSL_CERT_FILE=/etc/ssl/cert.pem handles Go TLS verification without
+# enabling enableWeakerNetworkIsolation / com.apple.trustd.agent.
 CLAUDE_DEV_EXCLUDED_COMMANDS = (
     "gh *",
+    "git commit *",
+    "git merge *",
+    "git rebase *",
+    "git cherry-pick *",
+    "git revert *",
+    "git tag *",
     "git push *",
     "git fetch *",
     "git pull *",
@@ -88,15 +95,10 @@ CLAUDE_DEV_EXCLUDED_COMMANDS = (
     "pr-review-record *",
     "pr-patch-ids *",
 )
-CLAUDE_DEV_EXTRA_DOMAINS = (
-    "ssh.github.com",
-)
 CLAUDE_DEV_DEFAULT_MACH_LOOKUP = (
     "com.apple.TrustEvaluationAgent",
 )
 MACOS_SYSTEM_CERT_FILE = "/etc/ssl/cert.pem"
-BACKLOG_HOST_LINE = re.compile(r"^\s*(?:-\s*)?(?:host|site)\s*:\s*['\"]?([^\s'\"#]+)['\"]?")
-BACKLOG_LINEAR_LINE = re.compile(r"^\s*(?:type\s*:\s*linear|linear\s*:)\b")
 
 
 def infer_core_agent_kind(term: dict) -> str | None:
@@ -466,34 +468,6 @@ def load_sandbox_config() -> dict:
     return {}
 
 
-def discover_backlog_domains(cwd: Path) -> list[str]:
-    """Extract tracker hostnames from backlog config so `bl` works in Claude's proxy sandbox."""
-    domains: list[str] = []
-    config_home = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
-    candidates = (
-        config_home / "backlog/config.yaml",
-        cwd / "backlog.yaml",
-        cwd / "backlog.local.yaml",
-    )
-    for path in candidates:
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        for line in text.splitlines():
-            if BACKLOG_LINEAR_LINE.match(line):
-                domains.append("api.linear.app")
-            match = BACKLOG_HOST_LINE.match(line)
-            if not match:
-                continue
-            raw = match.group(1)
-            parsed = urlparse(raw if "://" in raw else f"https://{raw}")
-            host = (parsed.hostname or "").strip().lower()
-            if host and "." in host and host not in {"localhost"}:
-                domains.append(host)
-    return _dedupe_strings(domains)
-
-
 def build_claude_sandbox_settings(profile: str, cwd: Path) -> dict:
     config = load_sandbox_config()
     profiles = config.get("profiles") if isinstance(config.get("profiles"), dict) else {}
@@ -505,8 +479,11 @@ def build_claude_sandbox_settings(profile: str, cwd: Path) -> dict:
         return [item for item in val if isinstance(item, str)] if isinstance(val, list) else []
 
     workspace_env = str_list(config, "workspaceEnvAllow") or [".env", ".env.local"]
+    # Only worker uses deny-default $HOME; dev/ops use targeted secret denyRead +
+    # envDenyGlobs so benign CLI configs under $HOME never silently break.
     deny_read = _dedupe_strings([
-        "~/",
+        *(["~/"] if profile == "worker" else []),
+        str(cwd / ".env*"),
         *str_list(config, "envDenyGlobs"),
         *str_list(config, "denyRead"),
     ])
@@ -531,21 +508,16 @@ def build_claude_sandbox_settings(profile: str, cwd: Path) -> dict:
         }
         denied_domains = _dedupe_strings(str_list(worker_cfg, "deniedDomains"))
     else:
-        allowed_domains = _dedupe_strings([
-            *(str_list(profile_cfg, "allowedDomains") or str_list(worker_cfg, "allowedDomains")),
-            *CLAUDE_DEV_EXTRA_DOMAINS,
-            *discover_backlog_domains(cwd),
-        ])
+        allowed_domains = _dedupe_strings(str_list(profile_cfg, "allowedDomains")) or ["*"]
         allow_mach_lookup = _dedupe_strings([
             *CLAUDE_DEV_DEFAULT_MACH_LOOKUP,
             *str_list(profile_cfg, "allowMachLookup"),
         ])
         network = {
+            "allowedDomains": allowed_domains,
             "allowLocalBinding": True,
             "allowAllUnixSockets": True,
         }
-        if allowed_domains:
-            network["allowedDomains"] = allowed_domains
         if allow_mach_lookup:
             network["allowMachLookup"] = allow_mach_lookup
         denied_domains = _dedupe_strings(str_list(profile_cfg, "deniedDomains"))
@@ -555,7 +527,9 @@ def build_claude_sandbox_settings(profile: str, cwd: Path) -> dict:
     sandbox: dict[str, object] = {
         "enabled": True,
         "autoAllowBashIfSandboxed": True,
-        "allowUnsandboxedCommands": False,
+        # Worker is strictly sandboxed; dev/ops allow auto-mode classifier fallback when
+        # a tool hits a sandbox limitation (e.g. `git -C` worktrees or GPG pinentry).
+        "allowUnsandboxedCommands": profile != "worker",
         "filesystem": {
             "denyRead": deny_read,
             "allowRead": allow_read,
