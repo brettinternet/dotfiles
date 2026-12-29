@@ -177,6 +177,25 @@ def close_core_terminal(core, terminal_id: str, app_ls: dict | None = None) -> N
                 raise
 
 
+def _terminal_where_names(labels: dict) -> tuple[str | None, str | None]:
+    where = labels.get("where")
+    where_space = where_tab = None
+    if isinstance(where, str) and " / " in where:
+        space_part, tab_part = where.split(" / ", 1)
+        where_space = space_part or None
+        where_tab = tab_part or None
+    space_label = labels.get("herdr.space_name")
+    tab_label = labels.get("herdr.tab_name")
+    return (
+        where_space or (space_label if isinstance(space_label, str) and space_label else None),
+        where_tab or (tab_label if isinstance(tab_label, str) and tab_label else None),
+    )
+
+
+def _cwd_matches(candidate: Path, target: Path) -> bool:
+    return candidate == target or target in candidate.parents
+
+
 def resolve_core_placement(core, args: argparse.Namespace, live_terminals: list[dict],
                            app_ls: dict | None, replacement: dict | None = None) -> tuple[dict[str, str], bool, bool]:
     """Return (labels, created_space, created_tab) for herdr-core terminal.run."""
@@ -210,8 +229,10 @@ def resolve_core_placement(core, args: argparse.Namespace, live_terminals: list[
         term_cwds: dict[str, Path] = {}
         for item in live_terminals:
             addr = item.get("address")
+            if not isinstance(addr, str) or "/" in addr:
+                continue
             raw_cwd = (item.get("foreground") or {}).get("cwd") or item.get("cwd")
-            if isinstance(addr, str) and isinstance(raw_cwd, str) and raw_cwd:
+            if isinstance(raw_cwd, str) and raw_cwd:
                 try:
                     term_cwds[addr] = Path(raw_cwd).resolve()
                 except OSError:
@@ -222,20 +243,21 @@ def resolve_core_placement(core, args: argparse.Namespace, live_terminals: list[
                 if not isinstance(space, dict) or space.get("name") != args.workspace:
                     continue
                 sid = space.get("id")
-                if not isinstance(sid, str):
+                if not isinstance(sid, str) or space.get("machine") or "/" in sid:
                     continue
                 matched_cwd = False
                 for tab in space.get("tabs") or ():
                     for entry in (tab.get("terminals") or ()) if isinstance(tab, dict) else ():
                         t_addr = entry.get("terminal") if isinstance(entry, dict) else None
-                        if isinstance(t_addr, str) and term_cwds.get(t_addr) == args.cwd:
+                        t_cwd = term_cwds.get(t_addr) if isinstance(t_addr, str) else None
+                        if t_cwd is not None and _cwd_matches(t_cwd, args.cwd):
                             matched_cwd = True
                             break
                     if matched_cwd:
                         break
                 if not matched_cwd and isinstance(space.get("folder"), str) and space["folder"]:
                     try:
-                        matched_cwd = Path(space["folder"]).resolve() == args.cwd
+                        matched_cwd = _cwd_matches(Path(space["folder"]).resolve(), args.cwd)
                     except OSError:
                         pass
                 if matched_cwd:
@@ -243,11 +265,16 @@ def resolve_core_placement(core, args: argparse.Namespace, live_terminals: list[
         else:
             seen_spaces: set[str] = set()
             for item in live_terminals:
+                addr = item.get("address")
+                if not isinstance(addr, str) or "/" in addr:
+                    continue
                 item_labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
                 sid = item_labels.get("herdr.space")
-                if (isinstance(sid, str) and sid not in seen_spaces
-                        and item_labels.get("herdr.space_name") == args.workspace
-                        and term_cwds.get(item.get("address", "")) == args.cwd):
+                space_name, _ = _terminal_where_names(item_labels)
+                t_cwd = term_cwds.get(addr)
+                if (isinstance(sid, str) and sid and sid not in seen_spaces
+                        and space_name == args.workspace
+                        and t_cwd is not None and _cwd_matches(t_cwd, args.cwd)):
                     seen_spaces.add(sid)
                     matches.append(sid)
         if args.herdr_session is None and caller_space in matches:
@@ -272,8 +299,12 @@ def resolve_core_placement(core, args: argparse.Namespace, live_terminals: list[
                     break
         else:
             for item in live_terminals:
+                addr = item.get("address")
+                if not isinstance(addr, str) or "/" in addr:
+                    continue
                 item_labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
-                if item_labels.get("herdr.space") == space_id and item_labels.get("herdr.tab_name") == args.tab:
+                _, tab_name = _terminal_where_names(item_labels)
+                if item_labels.get("herdr.space") == space_id and tab_name == args.tab:
                     candidate = item_labels.get("herdr.tab")
                     if isinstance(candidate, str) and candidate:
                         tab_id = candidate

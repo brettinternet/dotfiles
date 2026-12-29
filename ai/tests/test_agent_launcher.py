@@ -611,6 +611,102 @@ class AgentLauncherTests(unittest.TestCase):
         matched = next(item for item in listed if item["name"] == "worker-1")
         self.assertEqual("pi", matched["agent"])
 
+    def test_workspace_lookup_falls_back_to_where_label_and_ignores_remote_spaces(self) -> None:
+        # Simulate a remote/headless machine with no herdr-app binary and a user-created space
+        # whose terminals only carry herdr-app's `herdr.space`, `herdr.tab`, and `where` labels.
+        subdir = self.project / "apps" / "api"
+        subdir.mkdir(parents=True)
+        self.server.terminals = {
+            "t3": {
+                "address": "t3",
+                "name": None,
+                "argv": ["zsh"],
+                "cwd": str(self.project),
+                "foreground": {"cwd": str(subdir)},
+                "labels": {"herdr.space": "sp-existing", "herdr.tab": "tb-main", "where": "smartcall / 1"},
+                "state": "live",
+                "status": None,
+                "turn": 0,
+            },
+            # Remote terminal with same name/cwd must be ignored on local core.
+            "ps/t9": {
+                "address": "ps/t9",
+                "name": None,
+                "argv": ["zsh"],
+                "cwd": str(self.project),
+                "labels": {"herdr.space": "sp-remote", "herdr.tab": "tb-remote", "where": "smartcall / 1"},
+                "state": "live",
+                "status": None,
+                "turn": 0,
+            },
+        }
+        # Point herdr-app to a failing stub so herdr_app("ls") returns None.
+        fake_app = self.root / "herdr-app"
+        fake_app.write_text("#!/bin/sh\nexit 1\n")
+        fake_app.chmod(0o755)
+        self.environment["HC_SOCKET"] = str(self.server.socket_path)
+        self.environment["HC_SESSION"] = "default"
+        self.environment.pop("HC_TERMINAL_ID", None)
+
+        self.run_agent(
+            "review-smartcall", "-w", "smartcall", "-t", "review", "--reuse-tab",
+            "--herdr-session", "default",
+        )
+        run_params = [params for method, params in self.server.calls if method == "terminal.run"][-1]
+        self.assertEqual("sp-existing", run_params["labels"]["herdr.space"])
+        self.assertNotIn("herdr.tab", run_params["labels"])
+
+        # When a tab with matching `where` tab name already exists, --reuse-tab reuses its herdr.tab.
+        self.server.terminals["t4"] = {
+            "address": "t4",
+            "name": None,
+            "argv": ["zsh"],
+            "cwd": str(self.project),
+            "labels": {"herdr.space": "sp-existing", "herdr.tab": "tb-review", "where": "smartcall / review"},
+            "state": "live",
+            "status": None,
+            "turn": 0,
+        }
+        self.run_agent(
+            "review-smartcall-2", "-w", "smartcall", "-t", "review", "--reuse-tab",
+            "--herdr-session", "default",
+        )
+        reuse_params = [params for method, params in self.server.calls if method == "terminal.run"][-1]
+        self.assertEqual("sp-existing", reuse_params["labels"]["herdr.space"])
+        self.assertEqual("tb-review", reuse_params["labels"]["herdr.tab"])
+
+        # With herdr-app available, remote spaces (machine != null) are ignored for local placement.
+        fake_app.write_text(f"#!{sys.executable}\n{FAKE_HERDR_APP}")
+        fake_app.chmod(0o755)
+        self.app_state.write_text(json.dumps({
+            "ls": {
+                "spaces": [
+                    {
+                        "id": "ps/sp-remote",
+                        "name": "smartcall",
+                        "folder": str(self.project),
+                        "machine": "ps",
+                        "tabs": [{"id": "ps/tb1", "name": "1", "terminals": [{"terminal": "ps/t9", "pane": "ps/p9"}]}],
+                    },
+                    {
+                        "id": "sp-existing",
+                        "name": "smartcall",
+                        "folder": "/other/folder",
+                        "machine": None,
+                        "tabs": [{"id": "tb-main", "name": "1", "terminals": [{"terminal": "t3", "pane": "p3"}]}],
+                    },
+                ],
+            },
+            "status": {},
+        }))
+        self.run_agent(
+            "babysit-smartcall", "-w", "smartcall", "-t", "babysit", "--reuse-tab",
+            "--herdr-session", "default",
+        )
+        local_params = [params for method, params in self.server.calls if method == "terminal.run"][-1]
+        self.assertEqual("sp-existing", local_params["labels"]["herdr.space"])
+        self.assertNotIn("herdr.tab", local_params["labels"])
+
 
 if __name__ == "__main__":
     unittest.main()
