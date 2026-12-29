@@ -24,6 +24,8 @@
       path: darwin/.ssh/config.d/00-macos.conf
     ~/.ssh/defaults.d/00-pqc.conf:
       path: darwin/.ssh/defaults.d/00-pqc.conf
+    ~/.ssh/defaults.d/10-agent.conf:
+      path: darwin/.ssh/defaults.d/10-agent.conf
     ~/.bin/chromium-apps:
       path: darwin/scripts/chromium-apps.py
     ~/Library/Application Support/Chromium/Chromium Initial Preferences:

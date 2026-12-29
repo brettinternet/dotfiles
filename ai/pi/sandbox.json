@@ -105,18 +105,28 @@
         "~/.ssh/config.d",
         "~/.ssh/defaults.d",
         "~/.ssh/known_hosts",
-        "~/.ssh/id_ed25519.pub",
+        "~/.ssh/*.pub",
         "~/.colima/ssh_config",
         "~/.colima/default/docker.sock",
         "~/.docker",
         "~/.config/gh",
+        "~/.config/backlog",
         "~/Library/Keychains",
         "~/.local/share/herdr-core",
         "~/.local/state/herdr-core",
+        "~/.local/state/backlog",
+        "~/.local/state/worklease",
         "~/.local/state/pr-review",
         "~/.local/state/pr-review.json"
       ],
-      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core", "~/.local/state/pr-review"],
+      "allowWrite": [
+        "~/.ssh/known_hosts",
+        "~/.colima/default/docker.sock",
+        "~/.local/state/herdr-core",
+        "~/.local/state/backlog",
+        "~/.local/state/worklease",
+        "~/.local/state/pr-review"
+      ],
       "allowEnvVars": []
     },
     "ops": {
@@ -127,18 +137,28 @@
         "~/.ssh/config.d",
         "~/.ssh/defaults.d",
         "~/.ssh/known_hosts",
-        "~/.ssh/id_ed25519.pub",
+        "~/.ssh/*.pub",
         "~/.colima/ssh_config",
         "~/.colima/default/docker.sock",
         "~/.docker",
         "~/.config/gh",
+        "~/.config/backlog",
         "~/Library/Keychains",
         "~/.local/share/herdr-core",
         "~/.local/state/herdr-core",
+        "~/.local/state/backlog",
+        "~/.local/state/worklease",
         "~/.local/state/pr-review",
         "~/.local/state/pr-review.json"
       ],
-      "allowWrite": ["~/.ssh/known_hosts", "~/.colima/default/docker.sock", "~/.local/state/herdr-core", "~/.local/state/pr-review"]
+      "allowWrite": [
+        "~/.ssh/known_hosts",
+        "~/.colima/default/docker.sock",
+        "~/.local/state/herdr-core",
+        "~/.local/state/backlog",
+        "~/.local/state/worklease",
+        "~/.local/state/pr-review"
+      ]
     }
   }
 }

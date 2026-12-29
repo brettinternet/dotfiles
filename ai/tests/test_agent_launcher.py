@@ -558,28 +558,54 @@ class AgentLauncherTests(unittest.TestCase):
         self.assertEqual(["pi", "--name", "alice"], dev_pi_plan["argv"])
         self.assertIn("PI_SANDBOX_PROFILE", dev_pi_plan["env"])
 
+        (self.project / "backlog.local.yaml").write_text(
+            "version: 1\nsources:\n  - id: jira\n    type: jira\n    site: https://tracker.example.net\n",
+            encoding="utf-8",
+        )
         dev_claude_plan = json.loads(self.run_agent("bob", "-k", "claude", "--sandbox", "dev", "-n").stdout)
         self.assertEqual("claude", dev_claude_plan["argv"][0])
         self.assertEqual("--settings", dev_claude_plan["argv"][1])
         self.assertEqual(["--name", "bob"], dev_claude_plan["argv"][3:])
-        dev_claude_sb = json.loads(dev_claude_plan["argv"][2])["sandbox"]
+        dev_claude_settings = json.loads(dev_claude_plan["argv"][2])
+        dev_claude_sb = dev_claude_settings["sandbox"]
         self.assertTrue(dev_claude_sb["enabled"])
         self.assertFalse(dev_claude_sb["allowUnsandboxedCommands"])
+        self.assertNotIn("enableWeakerNetworkIsolation", dev_claude_sb)
+        if sys.platform == "darwin" and Path("/etc/ssl/cert.pem").is_file():
+            self.assertEqual("/etc/ssl/cert.pem", dev_claude_settings["env"]["SSL_CERT_FILE"])
         self.assertIn("gh *", dev_claude_sb["excludedCommands"])
         self.assertIn("git push *", dev_claude_sb["excludedCommands"])
+        self.assertIn("git ls-remote *", dev_claude_sb["excludedCommands"])
+        self.assertIn("git worktree *", dev_claude_sb["excludedCommands"])
+        self.assertIn("wt *", dev_claude_sb["excludedCommands"])
+        self.assertIn("mise exec worktrunk -- wt *", dev_claude_sb["excludedCommands"])
         self.assertIn("pr-review-record *", dev_claude_sb["excludedCommands"])
         self.assertIn("~/", dev_claude_sb["filesystem"]["denyRead"])
         self.assertIn("~/dev/*/*/.env*", dev_claude_sb["filesystem"]["denyRead"])
+        self.assertIn("~/.ssh/*.pub", dev_claude_sb["filesystem"]["allowRead"])
+        self.assertIn("~/.config/backlog", dev_claude_sb["filesystem"]["allowRead"])
+        self.assertIn("~/.local/state/backlog", dev_claude_sb["filesystem"]["allowWrite"])
+        self.assertIn("~/.local/state/worklease", dev_claude_sb["filesystem"]["allowWrite"])
         self.assertIn(str(self.project / ".env.local"), dev_claude_sb["filesystem"]["allowRead"])
         self.assertIn("~/.local/state/pr-review", dev_claude_sb["filesystem"]["allowWrite"])
         self.assertTrue(dev_claude_sb["network"]["allowAllUnixSockets"])
+        self.assertIn("ssh.github.com", dev_claude_sb["network"]["allowedDomains"])
+        self.assertIn("tracker.example.net", dev_claude_sb["network"]["allowedDomains"])
+        self.assertIn("com.apple.TrustEvaluationAgent", dev_claude_sb["network"]["allowMachLookup"])
+        self.assertNotIn("com.apple.trustd.agent", dev_claude_sb["network"]["allowMachLookup"])
 
         worker_claude_plan = json.loads(
             self.run_agent("bob", "-k", "claude", "--sandbox", "worker", "-n").stdout
         )
-        worker_claude_sb = json.loads(worker_claude_plan["argv"][2])["sandbox"]
+        worker_claude_settings = json.loads(worker_claude_plan["argv"][2])
+        worker_claude_sb = worker_claude_settings["sandbox"]
         self.assertTrue(worker_claude_sb["network"]["strictAllowlist"])
         self.assertFalse(worker_claude_sb["network"]["allowAllUnixSockets"])
+        self.assertNotIn("ssh.github.com", worker_claude_sb["network"]["allowedDomains"])
+        self.assertNotIn("tracker.example.net", worker_claude_sb["network"]["allowedDomains"])
+        self.assertNotIn("allowMachLookup", worker_claude_sb["network"])
+        self.assertNotIn("enableWeakerNetworkIsolation", worker_claude_sb)
+        self.assertNotIn("env", worker_claude_settings)
         self.assertNotIn("excludedCommands", worker_claude_sb)
 
         # Codex still wraps via pi-sandbox.
