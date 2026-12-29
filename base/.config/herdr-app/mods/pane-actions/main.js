@@ -313,6 +313,17 @@ export default class PaneActions extends View {
         break;
       }
       default: {
+        const spaceMatch = /^select-space-(\d+)$/.exec(command);
+        if (spaceMatch) {
+          const idx = Number(spaceMatch[1]) - 1;
+          const { list, groups } = this.machineGroups();
+          const active = list.find((s) => s.active);
+          const currentKey = active ? (active.machine ?? "") : null;
+          const group = groups.find((g) => g.key === currentKey) ?? groups[0];
+          const target = group?.spaces[idx];
+          if (target) run("space.select", { id: target.id });
+          break;
+        }
         const machineMatch = /^select-machine-(\d+)$/.exec(command);
         if (machineMatch) {
           const idx = Number(machineMatch[1]) - 1;

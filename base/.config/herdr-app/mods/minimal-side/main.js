@@ -422,9 +422,13 @@ export default class MinimalSide extends View {
       }
       if (folded) continue;
 
+      const machineIndexById = new Map(groupSpaces.map((s, idx) => [s.id, idx]));
+
       for (const { s, g, tree } of this.orderGroup(groupSpaces, locations)) {
         const globalIdx = indexById.get(s.id) ?? -1;
-        const shortcut = globalIdx >= 0 && globalIdx < 9 ? `${globalIdx + 1}` : "";
+        const machineIdx = machineIndexById.get(s.id) ?? -1;
+        const shortcut =
+          machineIdx >= 0 && machineIdx < 9 ? `${machineIdx + 1}` : "";
         const rawBranch = s.branch || g?.branch || "";
         const branch =
           rawBranch && rawBranch.toLowerCase() === s.name.toLowerCase()

@@ -108,15 +108,15 @@ const PREFIX_ACTIONS = {
   "ctrl-8": ["pane-actions.select-machine-8"],
   "ctrl-9": ["pane-actions.select-machine-9"],
   "ctrl-0": ["pane-actions.focus-last-machine"],
-  "shift-1": ["space.select", { index: 1 }],
-  "shift-2": ["space.select", { index: 2 }],
-  "shift-3": ["space.select", { index: 3 }],
-  "shift-4": ["space.select", { index: 4 }],
-  "shift-5": ["space.select", { index: 5 }],
-  "shift-6": ["space.select", { index: 6 }],
-  "shift-7": ["space.select", { index: 7 }],
-  "shift-8": ["space.select", { index: 8 }],
-  "shift-9": ["space.select", { index: 9 }],
+  "shift-1": ["pane-actions.select-space-1"],
+  "shift-2": ["pane-actions.select-space-2"],
+  "shift-3": ["pane-actions.select-space-3"],
+  "shift-4": ["pane-actions.select-space-4"],
+  "shift-5": ["pane-actions.select-space-5"],
+  "shift-6": ["pane-actions.select-space-6"],
+  "shift-7": ["pane-actions.select-space-7"],
+  "shift-8": ["pane-actions.select-space-8"],
+  "shift-9": ["pane-actions.select-space-9"],
   "shift-0": ["pane-actions.focus-last-space"],
   "`": ["pane-actions.last-pane"],
   "ctrl-`": ["pane-actions.last-pane"],
@@ -235,7 +235,7 @@ export default class MinimalTabs extends View {
           } else if (this.prefixActive && command in PREFIX_ACTIONS) {
             this.runPrefixAction(command, cx);
           } else if (/^ctrl-[1-9]$/.test(command)) {
-            run("space.select", { index: Number(command.slice(5)) });
+            run(`pane-actions.select-space-${command.slice(5)}`);
           }
         }
       });
