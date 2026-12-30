@@ -60,7 +60,7 @@ jobs:
       - /skill:pr-review --incremental {pr} -- {env?:REVIEW_INSTRUCTIONS}
       - review
       - >-
-        /skill:pr-review repo:{repo} archived:false draft:false updated:>={today-7} author:{env:REVIEW_AUTHORS} {env?:REVIEW_SEARCH}
+        /skill:pr-review repo:{repo} archived:false draft:false 'updated:>={today-7}' author:{env:REVIEW_AUTHORS} {env?:REVIEW_SEARCH}
         -- {env?:REVIEW_INSTRUCTIONS}
       - pr-review-gate --repo {repo} --since {today-7}
     noop_exit_code: 3
