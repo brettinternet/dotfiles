@@ -196,6 +196,7 @@ class URLHandlerTests(unittest.TestCase):
                 expected = [
                     "-n", "-a", str(app), "--args",
                     f"--user-data-dir={home}/Library/Application Support/{data_dirs[enabled]}",
+                    "--enable-features=SkipUndecryptablePasswords",
                 ]
                 # Updating must replace the bundle, not retain old AppleScript resources.
                 self.assertFalse((bundle / "Contents/Resources/Scripts").exists())

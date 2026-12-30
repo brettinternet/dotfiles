@@ -43,7 +43,15 @@ final class ChromiumURLHandler: NSObject, NSApplicationDelegate {
             report("Browser not found: \(browser)")
             return
         }
-        var arguments = ["-n", "-a", browser, "--args", "--user-data-dir=\(profile)"]
+        // Launch via `open -n -a` (not Contents/MacOS) so LaunchServices starts the browser in
+        // the GUI session and Touch ID/password prompts work even when invoked from SSH/Herdr.
+        // SkipUndecryptablePasswords prevents an older v10 entry in a custom user-data-dir
+        // (which uses v11 keys) from blanking the entire macOS password list.
+        var arguments = [
+            "-n", "-a", browser, "--args",
+            "--user-data-dir=\(profile)",
+            "--enable-features=SkipUndecryptablePasswords",
+        ]
         if Bundle.main.object(forInfoDictionaryKey: "ChromiumRemoteDebuggingEnabled") as? Bool == true {
             arguments.append("--remote-debugging-port=9222")
         }
