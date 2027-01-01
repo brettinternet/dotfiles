@@ -117,6 +117,21 @@ db = "dropdb --if-exists app_{{ branch | sanitize_db }}"
 
 Keep `.env.local` out of `.worktreeinclude`, or every worktree inherits the primary checkout's port.
 
+### Landing
+
+In `merge` mode a supervisor lands each item with `supervise-land <repo> <ID> --session <its session>`. It refuses unless a session other than the worker's and the supervisor's recorded `Verify: PASS` for the patch at the worktree's `HEAD`, then rebases, reruns the stale recorded proofs on the rebased tip, merges that tip unchanged, and marks the item done.
+
+| File in `~/.local/state` | Holds |
+|---|---|
+| `backlog-supervise-ledger.json` | One entry per in-flight `<repo-name>/<ID>`; read and write it with `pr-loop-state supervise get\|set\|merge\|delete\|dump` |
+| `backlog-supervise-history.jsonl` | One line per finished item: model, outcome, verify rounds, nudges, and proof counts |
+
+Outcomes per model:
+
+```sh
+jq -s 'group_by(.model)[] | {model: .[0].model, items: length, done: (map(select(.outcome == "done")) | length), verify_rounds: (map(.verify_rounds) | add), nudges: (map(.nudges) | add)}' ~/.local/state/backlog-supervise-history.jsonl
+```
+
 ## Named launches
 
 ```sh

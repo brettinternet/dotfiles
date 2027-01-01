@@ -760,6 +760,82 @@ class AiInstallTests(unittest.TestCase):
         )
         self.assertEqual("null", missing.stdout.strip())
 
+        for command, payload in (("set", {"phase": "verifying", "nudges": 1}), ("merge", {"phase": "landed"})):
+            subprocess.run(
+                ["ai/.bin/pr-loop-state", "babysit", command, "acme/app#1", "--json", json.dumps(payload)],
+                cwd=ROOT,
+                env=env,
+                check=True,
+            )
+        self.assertEqual({"phase": "landed", "nudges": 1}, json.loads(state_file.read_text())["acme/app#1"])
+
+    def test_supervise_land_requires_an_independent_pass_on_the_patch(self) -> None:
+        git_env = {
+            **self.environment,
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+            "PR_LOOP_STATE": str(self.home / "state/backlog-supervise-ledger.json"),
+        }
+        repo = self.home / "proj"
+        tree = self.home / "item-tree"
+
+        def git(cwd: Path, *arguments: str) -> str:
+            return subprocess.run(
+                ["git", *arguments], cwd=cwd, env=git_env, text=True, capture_output=True, check=True
+            ).stdout.strip()
+
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        (repo / "app.txt").write_text("hello\n")
+        git(repo, "add", "app.txt")
+        git(repo, "commit", "-qm", "init")
+        git(repo, "worktree", "add", "-q", "-b", "item", str(tree), "main")
+        (tree / "app.txt").write_text("goodbye\n")
+        git(tree, "commit", "-qam", "change")
+        head = git(tree, "rev-parse", "--short=7", "HEAD")
+        other = git(repo, "rev-parse", "--short=7", "main")
+
+        # bl answers `show` and `config` from files and refuses everything else.
+        fake_bin = self.home / "fake-bl-bin"
+        fake_bin.mkdir()
+        bl = fake_bin / "bl"
+        bl.write_text(
+            "#!/bin/sh\n"
+            'case "$1" in\n'
+            '  show) cat "$HOME/bl-show.json" ;;\n'
+            "  config) echo '{\"ok\":true,\"data\":{\"sources\":[]}}' ;;\n"
+            "  *) echo '{\"ok\":false,\"error\":\"stub\"}'; exit 1 ;;\n"
+            "esac\n"
+        )
+        bl.chmod(0o755)
+        git_env["PATH"] = f"{fake_bin}:{git_env['PATH']}"
+        subprocess.run(
+            ["ai/.bin/pr-loop-state", "supervise", "set", "proj/T-1", "--json",
+             json.dumps({"worktree": str(tree), "session": "worker"})],
+            cwd=ROOT, env=git_env, check=True,
+        )
+
+        def refused_at(sessions: list[dict[str, object]]) -> str:
+            item = {"item": {"version": "v"}, "criteria": [{"text": "c", "checked": True}], "sessions": sessions}
+            (self.home / "bl-show.json").write_text(json.dumps({"ok": True, "data": item}))
+            done = subprocess.run(
+                ["ai/.bin/supervise-land", str(repo), "T-1", "--session", "sup"],
+                cwd=ROOT, env=git_env, text=True, capture_output=True, check=False,
+            )
+            self.assertNotEqual(0, done.returncode, done.stdout + done.stderr)
+            return json.loads(done.stdout)["step"]
+
+        self.assertEqual("verify", refused_at([]))
+        for party in ("worker", "sup"):
+            self.assertEqual("verify", refused_at([{"id": party, "handoff": f"Verify: PASS @ {head}"}]))
+        self.assertEqual(
+            "verify", refused_at([{"id": "v", "claim": {"session": "x"}, "handoff": f"Verify: PASS @ {head}"}])
+        )
+        self.assertEqual("verify", refused_at([{"id": "v", "handoff": f"Verify: FAIL @ {head}"}]))
+        self.assertEqual("verify", refused_at([{"id": "v", "handoff": f"Verify: PASS @ {other}"}]))
+        # An independent PASS on HEAD gets past the gate, to the first bl write the stub refuses.
+        self.assertEqual("claim", refused_at([{"id": "v", "handoff": f"Verify: PASS @ {head}\n1. PASS - ran it"}]))
+
     def test_pr_review_record_persists_whole_pr_diff_patch_id(self) -> None:
         fake_bin = self.home / "fake-gh-bin"
         fake_bin.mkdir()
