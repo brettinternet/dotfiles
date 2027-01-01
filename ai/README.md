@@ -129,7 +129,7 @@ In `merge` mode a supervisor lands each item with `supervise-land <repo> <ID> --
 Outcomes per model:
 
 ```sh
-jq -s 'group_by(.model)[] | {model: .[0].model, items: length, done: (map(select(.outcome == "done")) | length), verify_rounds: (map(.verify_rounds) | add), nudges: (map(.nudges) | add)}' ~/.local/state/backlog-supervise-history.jsonl
+jq -s 'group_by(.model)[] | {model: .[0].model, items: length, done: (map(select(.outcome | IN("done", "merged"))) | length), verify_rounds: (map(.verify_rounds) | add), nudges: (map(.nudges) | add)}' ~/.local/state/backlog-supervise-history.jsonl
 ```
 
 ## Named launches
