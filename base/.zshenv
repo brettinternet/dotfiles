@@ -7,7 +7,8 @@ if [[ -z "$LANG" && -z "$LC_ALL" ]]; then
   export LANG=en_US.UTF-8
 fi
 
-for _zshenv_dir in "$HOME/.local/share/mise/shims" "$HOME/.local/bin" "$HOME/.bin"; do
+# zinit installs the mise binary where only interactive shells would find it.
+for _zshenv_dir in "$HOME/.zinit/plugins/mise/mise/bin" "$HOME/.local/share/mise/shims" "$HOME/.local/bin" "$HOME/.bin"; do
   if [[ -d "$_zshenv_dir" && ":$PATH:" != *":$_zshenv_dir:"* ]]; then
     export PATH="$_zshenv_dir:$PATH"
   fi

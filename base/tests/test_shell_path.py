@@ -35,6 +35,28 @@ class ShellPathTests(unittest.TestCase):
                     [str(personal_bin), str(local_bin), str(mise_shims)],
                 )
 
+    def test_darwin_login_zsh_promotes_personal_bins_ahead_of_system_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            expected = [home / ".bin", home / ".local/bin", home / ".local/share/mise/shims"]
+            for directory in expected:
+                directory.mkdir(parents=True)
+            (home / ".zshenv").symlink_to(BASE / ".zshenv")
+            (home / ".zprofile").symlink_to(ROOT / "darwin/.zprofile")
+
+            demoted_path = ":".join(["/usr/bin", "/bin", *map(str, expected)])
+            completed = subprocess.run(
+                ["zsh", "-lc", 'printf "%s" "$PATH"'],
+                env={"HOME": str(home), "ZDOTDIR": str(home), "PATH": demoted_path},
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(0, completed.returncode, completed.stderr)
+            entries = completed.stdout.split(":")
+            self.assertEqual(entries[:3], [str(directory) for directory in expected])
+            self.assertEqual(len([e for e in entries if e.startswith(str(home))]), 3)
+
     def test_profile_promotes_personal_bins_ahead_of_system_path(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)

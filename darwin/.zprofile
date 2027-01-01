@@ -15,4 +15,13 @@
   if [[ -d "/Applications/Ghostty.app" ]]; then
     export PATH="$PATH:/Applications/Ghostty.app/Contents/MacOS"
   fi
+
+  # path_helper (/etc/zprofile) and brew put system tools ahead of what .zshenv
+  # added. herdr-core captures this login PATH for every program it starts.
+  local dir
+  for dir in "$HOME/.local/share/mise/shims" "$HOME/.local/bin" "$HOME/.bin"; do
+    if [[ -d "$dir" ]]; then
+      path=("$dir" "${(@)path:#$dir}")
+    fi
+  done
 }
