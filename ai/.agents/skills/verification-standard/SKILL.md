@@ -34,7 +34,7 @@ Decide each criterion separately:
 - **FAIL:** name the concrete failing input or state and where the behavior diverges.
 - **UNVERIFIED:** the check cannot run here. After two setup attempts, stop and name exactly what is missing, and whether only a person can supply or check it. Never attempt a `Human:` entry; report it as `UNVERIFIED`, needs a person.
 
-Also look for the gap the criteria imply: unhandled inputs, missed call sites, tests that pass without exercising the change, and behavior hidden behind flags or defaults. Report changed code that no criterion requires as an observation, never a failure.
+Also look for the gap the criteria imply: unhandled inputs, missed call sites, tests that pass without exercising the change, and behavior hidden behind flags or defaults. Such a gap is a `FAIL` only when the change introduced it and you can name its trigger and impact. Report behavior the change neither touched nor needed to touch, and changed code that no criterion requires, as observations, never failures.
 
 When the change has no written criteria, derive the smallest observable checks from its stated intent and mark the verdict `criteria: inferred`.
 
@@ -47,6 +47,7 @@ Verify: PASS|FAIL|UNVERIFIED @ <short SHA>
 1. PASS - <command or steps> -> <observed result>
 2. FAIL - <failing input or state> -> <divergence>
 3. UNVERIFIED - <exact missing thing>; needs a person: yes|no
+Observations: <findings that are not failures> | none
 Target: preview <url> | local <address> | commands only
 Criteria: item <ID> | PR description | inferred
 Artifacts: <paths>
