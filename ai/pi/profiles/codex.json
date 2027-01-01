@@ -30,8 +30,8 @@
         "thinking": "high"
       },
       "executor": {
-        "model": "openai-codex/gpt-6-luna",
-        "thinking": "max"
+        "model": "openai-codex/gpt-6.2-sol",
+        "thinking": "low"
       },
       "verifier": {
         "model": "openai-codex/gpt-6-luna",

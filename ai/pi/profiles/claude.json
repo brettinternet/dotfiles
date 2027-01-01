@@ -21,8 +21,8 @@
         "thinking": "xhigh"
       },
       "oracle": {
-        "model": "anthropic/claude-opus-5-6",
-        "thinking": "xhigh"
+        "model": "anthropic/claude-fable-5-2",
+        "thinking": "high"
       },
       "explore": {
         "model": "anthropic/claude-haiku-5-5",

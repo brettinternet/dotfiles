@@ -3,6 +3,8 @@ version: 1
 piLaunchers:
   fast: { model: or-flash, thinking: high }
   oracle: { model: claude-opus, thinking: xhigh }
+  opus: { model: claude-opus, thinking: medium }
+  sonnet: { model: claude-sonnet, thinking: medium }
   solo: { args: [--exclude-tools, "subagent,subagents_enable,bg_wait,subagent_supervisor,contact_supervisor"] }
 
 # Pi model IDs; aliases keep profiles concise. With `compaction.reserveTokens: 64000`:
@@ -29,9 +31,10 @@ models:
   claude-sonnet:
     id: anthropic/claude-sonnet-5-6
     context: extended
+  # Haiku bills 5x above 100K input tokens.
   claude-haiku:
     id: anthropic/claude-haiku-5-5
-    context: extended
+    context: conservative
 
   or-neon:
     id: openrouter/google/gemini-4-neon
@@ -72,7 +75,7 @@ profiles:
       reviewer: [codex-astra, medium]
       oracle: [codex-astra, xhigh]
       explore: [codex-luna, high]
-      executor: [codex-luna, max]
+      executor: [codex-sol, low]
       verifier: [codex-luna, high]
     modelScope: [openai-codex/gpt-6*]
     settings:
@@ -91,7 +94,7 @@ profiles:
     progress: [claude-haiku, off]
     agents:
       reviewer: [claude-opus, xhigh]
-      oracle: [claude-opus, xhigh]
+      oracle: [claude-fable, high]
       explore: [claude-haiku, medium]
       executor: [claude-sonnet, high]
       verifier: [claude-sonnet, high]
@@ -110,7 +113,7 @@ profiles:
       oracle: [or-opus, xhigh]
       explore: [or-luna, medium]
       executor: [or-sonnet, medium]
-      verifier: [or-opus, high]
+      verifier: [or-sonnet, high]
     modelScope: [openrouter/*]
     settings:
       extraExtensions: [$DOTFILES/ai/pi/extensions/openrouter-web-search.ts]

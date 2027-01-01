@@ -37,7 +37,7 @@
         "thinking": "medium"
       },
       "verifier": {
-        "model": "openrouter/~anthropic/claude-opus-latest",
+        "model": "openrouter/anthropic/claude-sonnet-5.6",
         "thinking": "high"
       }
     },

@@ -7,6 +7,14 @@
     "model": "anthropic/claude-opus-5-6",
     "thinking": "xhigh"
   },
+  "opus": {
+    "model": "anthropic/claude-opus-5-6",
+    "thinking": "medium"
+  },
+  "sonnet": {
+    "model": "anthropic/claude-sonnet-5-6",
+    "thinking": "medium"
+  },
   "solo": {
     "args": ["--exclude-tools", "subagent,subagents_enable,bg_wait,subagent_supervisor,contact_supervisor"]
   }

@@ -25,7 +25,7 @@
           "contextWindow": 400000
         },
         "claude-haiku-5-5": {
-          "contextWindow": 400000
+          "contextWindow": 272000
         }
       }
     },
