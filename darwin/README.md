@@ -86,6 +86,25 @@ launchctl bootout gui/$(id -u)/local.window-rules   # remove
 
 A LaunchAgent applies `rules` in `darwin/scripts/window-rules.swift` to app launches. The included rule presses the quit key on SimpleMDM's swiftDialog restart prompt to defer it. It sends a `tell` notification after five failed deferrals. Log: `~/Library/Logs/local.window-rules.log`.
 
+## Tell to Agent Inbox
+
+`make darwin` links `~/.local/bin/tell-agent-inbox`, a `tell` command channel that posts each notification to an Agent Inbox with the Herdr pane it came from. Neither value is tracked:
+
+```sh
+printf '%s\n' 'https://<host>/v1/events' > ~/.config/tell/agent-inbox.url
+install -m 600 /dev/null ~/.config/tell/agent-inbox.token   # then paste the token into it
+```
+
+```yaml
+# ~/.config/tell/config.yaml
+notify:
+  command: [~/.local/bin/tell-agent-inbox, --machine, local]
+  via: [command, pushover]
+  fallback_on: [not_sent, failed]
+```
+
+Without either file it exits 3 and `tell` falls through to the next channel.
+
 ## Fonts
 
 `make darwin` installs [IoskeleyMono-Term](https://github.com/ahatem/IoskeleyMono/releases/latest) unless any version is present:

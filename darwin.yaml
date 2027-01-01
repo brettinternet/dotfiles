@@ -28,6 +28,8 @@
       path: darwin/.ssh/defaults.d/10-agent.conf
     ~/.bin/chromium-apps:
       path: darwin/scripts/chromium-apps.py
+    ~/.local/bin/tell-agent-inbox:
+      path: darwin/scripts/tell-agent-inbox.py
     ~/Library/Application Support/Chromium/Chromium Initial Preferences:
       path: darwin/chromium/initial-preferences.json
     ~/.gitconfig:
