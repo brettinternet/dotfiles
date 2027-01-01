@@ -1,10 +1,11 @@
 {
   "defaultProvider": "anthropic",
-  "defaultModel": "claude-sonnet-5-6",
+  "defaultModel": "claude-opus-5-6",
   "defaultThinkingLevel": "medium",
   "enabledModels": [
-    "anthropic/claude-sonnet-5-6",
     "anthropic/claude-opus-5-6",
+    "anthropic/claude-sonnet-5-6",
+    "anthropic/claude-fable-5-2",
     "anthropic/claude-haiku-5-5"
   ],
   "subagents": {
@@ -17,8 +18,8 @@
         "thinking": "medium"
       },
       "reviewer": {
-        "model": "anthropic/claude-opus-5-6",
-        "thinking": "xhigh"
+        "model": "anthropic/claude-fable-5-2",
+        "thinking": "high"
       },
       "oracle": {
         "model": "anthropic/claude-fable-5-2",

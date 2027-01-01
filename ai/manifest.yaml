@@ -86,14 +86,14 @@ profiles:
           fallbackOn: [unsupported, transient, quota, network, invalid-response]
 
   claude:
-    parent: [claude-sonnet, medium]
-    enabled: [claude-sonnet, claude-opus, claude-haiku]
+    parent: [claude-opus, medium]
+    enabled: [claude-opus, claude-sonnet, claude-fable, claude-haiku]
     defaultSubagent: [claude-haiku, medium]
     researcher: [claude-haiku, medium]
     title: [claude-haiku, off]
     progress: [claude-haiku, off]
     agents:
-      reviewer: [claude-opus, xhigh]
+      reviewer: [claude-fable, high]
       oracle: [claude-fable, high]
       explore: [claude-haiku, medium]
       executor: [claude-sonnet, high]
