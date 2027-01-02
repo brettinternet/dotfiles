@@ -137,12 +137,12 @@ Keep `.env.local` out of `.worktreeinclude`, or every worktree inherits the prim
 | File in `~/.local/state` | Holds |
 |---|---|
 | `backlog-supervise-ledger.json` | One entry per in-flight item, keyed by primary checkout and ID |
-| `backlog-supervise-history.jsonl` | One line per finished item: model, outcome, verify rounds, nudges, and proof counts |
+| `backlog-supervise-history.jsonl` | One line per finished item: worker and verifier model, outcome, verify rounds, nudges, proof counts, and what its Pi worker and verifier sessions cost |
 
-Outcomes per model:
+Outcomes and cost per worker model (rows written before the cost fields count as zero cost):
 
 ```sh
-jq -s 'group_by(.model)[] | {model: .[0].model, items: length, done: (map(select(.outcome | IN("done", "merged"))) | length), verify_rounds: (map(.verify_rounds) | add), nudges: (map(.nudges) | add)}' ~/.local/state/backlog-supervise-history.jsonl
+jq -s 'group_by(.model)[] | {model: .[0].model, items: length, done: (map(select(.outcome | IN("done", "merged"))) | length), verify_rounds: (map(.verify_rounds) | add), nudges: (map(.nudges) | add), worker_cost: (map(.worker_cost // 0) | add), verify_cost: (map(.verify_cost // 0) | add)}' ~/.local/state/backlog-supervise-history.jsonl
 ```
 
 ## Named launches

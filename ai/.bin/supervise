@@ -46,7 +46,9 @@ retire  Moves the entry of an item that ended any other way to the history
 ledger  Reads or updates the item's entry; merge creates it when absent.
 
 State lives in ~/.local/state (SUPERVISE_STATE relocates it):
-backlog-supervise-ledger.json and backlog-supervise-history.jsonl.
+backlog-supervise-ledger.json and backlog-supervise-history.jsonl. A history
+row carries what the item's Pi worker and verifier sessions cost, read from
+the logs Pi keeps for the worktree.
 """
 from __future__ import annotations
 
@@ -78,6 +80,7 @@ WT = ["wt"] if shutil.which("wt") else ["mise", "exec", "worktrunk", "--", "wt"]
 STATE = Path(os.environ.get("SUPERVISE_STATE") or Path.home() / ".local/state")
 LEDGER = STATE / "backlog-supervise-ledger.json"
 HISTORY = STATE / "backlog-supervise-history.jsonl"
+PI_SESSIONS = Path.home() / ".pi/agent/sessions"
 VERDICT = re.compile(r"^Verify:\s*(PASS|FAIL|UNVERIFIED)\b.*?\b([0-9a-f]{7,40})\b")
 OUTCOMES = ["escalated", "blocked", "needs-human", "pr-open"]
 
@@ -154,13 +157,39 @@ def worked_entry(key: str) -> dict:
     return entry
 
 
+def session_costs(item: str, entry: dict) -> dict[str, float]:
+    """Dollars the item's Pi sessions spent, by role, subagents included."""
+    folder = PI_SESSIONS / f"--{str(entry.get('worktree') or '').strip('/').replace('/', '-')}--"
+    worker_names = {item.lower(), entry.get("live_name")}
+    costs: dict[str, float] = {}
+    for log in folder.glob("*.jsonl"):
+        name, spent = None, 0.0
+        for path in (log, *log.with_suffix("").rglob("session.jsonl")):
+            with path.open(encoding="utf-8", errors="replace") as lines:
+                for line in lines:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if path == log and event.get("type") == "session_info":
+                        name = event.get("name") or name
+                    usage = event.get("usage") or (event.get("message") or {}).get("usage") or {}
+                    spent += (usage.get("cost") or {}).get("total") or 0
+        role = "worker" if name in worker_names else "verify" if (name or "").startswith(f"{item.lower()}-verify") else None
+        if role:
+            costs[f"{role}_cost"] = round(costs.get(f"{role}_cost", 0) + spent, 2)
+    return costs
+
+
 def retire(repo: Path, key: str, entry: dict, outcome: str, proof: dict | None = None) -> None:
     """Move a finished item's ledger entry to the history file."""
+    item = key.rpartition("/")[2]
     record = {
-        "item": key.rpartition("/")[2], "repo": str(repo), "kind": entry.get("kind"), "model": entry.get("model"),
+        "item": item, "repo": str(repo), "kind": entry.get("kind"), "model": entry.get("model"),
+        "verifier_model": entry.get("verifier_model"),
         "started_at": entry.get("started_at"), "finished_at": now(), "outcome": outcome,
         "landed": entry.get("landed"), "verify_rounds": entry.get("verify_rounds", 0),
-        "nudges": entry.get("nudges", 0), "proof": proof,
+        "nudges": entry.get("nudges", 0), "proof": proof, **session_costs(item, entry),
     }
     STATE.mkdir(parents=True, exist_ok=True)
     with HISTORY.open("a", encoding="utf-8") as history:
