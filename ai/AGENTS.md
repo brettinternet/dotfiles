@@ -1,5 +1,7 @@
 # User Preferences
 
+Before starting work in a repository, read `AGENTS.local.md` at its root if it exists and follow it. In a linked worktree, fall back to the main checkout's copy.
+
 ## Communication Style
 
 - Be succinct and direct. Lead with the answer or action; skip preamble, filler phrases, and trailing summaries.
