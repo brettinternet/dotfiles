@@ -415,10 +415,10 @@ The directory-access guard was 70% of prompts (1.1). It prompts on `cd` outside 
 | | `worker` | `dev` | `ops` (unsandboxed) |
 | --- | --- | --- | --- |
 | Reads outside the session root (`cd`, `rg`, `grep`) | No prompt; the kernel read allowlist decides | No prompt; the kernel read allowlist decides | Today's guard |
-| Writes outside the workspace | Hard failure | Write roots are the workspace plus `/access` grants | Today's guard |
+| Writes outside the workspace | Hard failure | Write roots are the workspace, `profiles.dev.allowWrite`, and session `/access` grants | Today's guard |
 
-- **Grants become write roots.** Session and permanent `/access` roots (`~/.pi/agent/access.json`) are added to `allowWrite`. Library mode wraps each command separately, so a new grant applies to the next command.
-- **The prompt moves to where the path is explicit.** `edit`/`write` to a path outside the write roots raises the existing `Once` / `This session` / `Permanently` prompt, snapped to the Git root. A `bash` write outside the roots fails with `EPERM`, and the sandbox extension appends a hint naming `/access allow <root>`.
+- **Session grants become write roots.** Session `/access` roots are added to `allowWrite`. Permanent ones (`~/.pi/agent/access.json`) only silence the unsandboxed guard, so a broad grant such as `~/dev` does not open every repo to writes; permanent write roots belong in `profiles.dev.allowWrite`. Library mode wraps each command separately, so a new grant applies to the next command.
+- **The prompt moves to where the path is explicit.** `edit`/`write` to a path outside the write roots raises a `Once` / `This session` prompt, snapped to the Git root. A `bash` write outside the roots fails with `EPERM`, and the sandbox extension appends a hint naming `/access allow <root>`.
 - **Sensitive roots** keep today's rule: never grantable permanently.
 
 This is the change that makes Phase 3's exit criterion reachable; revs 2–5 named the criterion without changing the guard.

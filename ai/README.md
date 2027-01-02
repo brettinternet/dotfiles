@@ -82,6 +82,8 @@ use `/add-dir /abs/path` or launch with `claude --add-dir /abs/path`. For Codex,
 
 Blocked commands prompt **Deny / Allow once / Allow for this session / Allow permanently** (snapping non-sensitive paths inside a Git repo to the repo root; permanent allow is omitted for sensitive paths). Session grants survive `/reload` and resume, not forks.
 
+Under `--sandbox dev` or `ops`, a session grant also lets the session write there; a permanent one does not. Permanent write roots go in `profiles.<profile>.allowWrite` in [`pi/sandbox.json`](pi/sandbox.json).
+
 ## Agents
 
 `explore`, `executor`, `verifier`, `reviewer`, `oracle`, plus Pi's `researcher`.

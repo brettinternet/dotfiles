@@ -49,6 +49,7 @@
     "~/.npm/_cacache",
     "~/.cargo/registry/cache",
     "~/.cargo/registry/index",
+    "~/.go/pkg",
     "~/Library/Caches/mise",
     "~/Library/Caches/go-build"
   ],

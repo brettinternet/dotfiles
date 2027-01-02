@@ -1688,7 +1688,7 @@ export function registerDirectoryAccess(pi: ExtensionAPI, file = defaultAccessFi
       const decision = localBashIntegrityDecision(input, ctx.cwd, [...readAccessRoots(file), ...sessionAccessRoots(ctx), ...once]);
       if (!decision.deny) return decision;
       // Decision H: under Ring 0 (worker and dev), kernel read allowlists enforce
-      // outside-root reads without prompting; /access grants serve as write roots.
+      // outside-root reads without prompting; session /access grants serve as write roots.
       const profile = currentSandboxProfile();
       if (decision.accessPath && (profile === "worker" || profile === "dev")) return ALLOW;
       if (!decision.accessPath || !ctx.hasUI) return decision;
