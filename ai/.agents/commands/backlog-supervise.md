@@ -1,6 +1,6 @@
 ---
 description: Supervise parallel Herdr agents implementing backlog items in worktrees
-argument-hint: '[backlog-source|remote-ref]... [item selectors] [--parallel N] [--delivery auto|merge|pr|branch] [--tab-group auto|item|shared] [--kind auto|pi|claude|codex] [--sandbox worker|dev|ops] [--worker-preset NAME] [--verifier-preset NAME] [--max-items N] [--wait|--watch]'
+argument-hint: '[backlog-source|remote-ref]... [item selectors] [--parallel N] [--delivery auto|merge|pr|branch] [--tab-group auto|item|shared] [--kind auto|pi|claude|codex] [--sandbox worker|dev|ops] [--worker-preset fast|opus|oracle|solo|sonnet] [--verifier-preset fast|opus|oracle|solo|sonnet] [--max-items N] [--wait|--watch]'
 ---
 
 Orchestrate parallel coding agents in Herdr to work through `$ARGUMENTS`, confining each worker's context to one item in its own Git worktree while you own scheduling, supervision, integration, and cleanup.

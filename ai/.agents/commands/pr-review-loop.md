@@ -1,6 +1,6 @@
 ---
 description: Continuously review filtered PRs and post comments or approvals
-argument-hint: '[linear-project] [gh-search-qualifiers...] [-- review-instructions]'
+argument-hint: '[--incremental pr-number | [linear-project] [gh-search-qualifiers...]] [-- review-instructions]'
 ---
 
 Run a `pr-review` pass with `$ARGUMENTS` every 15 minutes. That command defines selection, authorization, the review standard, posting, the patch-ID review baseline, and each pass's progress table; follow it exactly on every pass, except that this command owns repetition.
