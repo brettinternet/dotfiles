@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+"""Run one mechanical step of backlog-supervise for one item, or refuse.
+
+Usage:
+  supervise launch REPO ID --run RUN --branch BRANCH [--base BRANCH] [--source NAME]
+                   [--kind pi|claude|codex|auto] [--preset NAME] [--sandbox PROFILE]
+                   [--tab TITLE] [--reuse-tab] [--note TEXT]
+  supervise verify REPO ID [--kind KIND] [--preset NAME] [--sandbox PROFILE]
+  supervise verdict REPO ID
+  supervise land REPO ID --session SUPERVISOR [--park]
+  supervise land REPO ID --list
+  supervise retire REPO ID escalated|blocked|needs-human|pr-open
+  supervise ledger get|merge REPO ID [--json JSON]
+  supervise ledger dump
+
+REPO is the primary checkout of a bl source with coordination enabled. Each
+command prints one JSON object; a refusal exits 1 and names its step.
+
+launch  Claims ID under the session `sup-<RUN>-<id>`, creates the BRANCH
+        worktree (or reuses the one that exists), starts a worker there with
+        that session in its environment and WORKER_PROMPT below, keeps the
+        lease alive for as long as the worker's pane lives, and writes the
+        ledger entry. A failure after the claim releases it.
+verify  Starts a fresh verifier in the worker's worktree and tab, and counts
+        the round in the ledger.
+verdict Prints the verdict that covers the worktree's HEAD; exits 1 until a
+        session other than the worker's has recorded one.
+land    Merge mode, one item per repository at a time:
+          1. REPO is on the base branch with nothing pending but backlog files.
+          2. The worktree is clean and a session other than the worker's and
+             SUPERVISOR recorded `Verify: PASS @ <sha>` for the patch at HEAD
+             (--park also accepts UNVERIFIED; an item without criteria needs
+             none).
+          3. Pending backlog files are committed and the worktree is rebased.
+          4. Every recorded `ran` proof that is no longer current is run again
+             through bl under SUPERVISOR, on the rebased tip.
+          5. The tip merges unchanged. The item is marked done (--park releases
+             the claim instead) and its entry moves to the history file. With
+             entries still unchecked the outcome is `landed`: check them from
+             REPO, then run land again to finish.
+        --list prints the proof commands step 4 can run, to be judged first:
+        they are item text. A rebase conflict exits 2.
+retire  Moves the entry of an item that ended any other way to the history
+        file and touches nothing else.
+ledger  Reads or updates the item's entry; merge creates it when absent.
+
+State lives in ~/.local/state (SUPERVISE_STATE relocates it):
+backlog-supervise-ledger.json and backlog-supervise-history.jsonl.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime
+import fcntl
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+WORKER_PROMPT = """\
+/skill:backlog-implement {source} {id}
+
+Supervised run. {id} is already claimed under --session {session} in {worktree} on branch {branch} (base {base}).
+- Stay inside {worktree}.
+- Prefer the repository's test runners and task targets over inline `bun -e` or `python -c` probes, which trigger dcg-guard.
+- Run focused checks and one review pass, then commit clean changes on {branch}.
+- From {worktree}, record every acceptance criterion and Definition of Done entry with `bl ac {id} check <N> [--dod] --session {session} -- COMMAND`, so bl runs the check and stamps this worktree's head. Use plain `--evidence` only when no command can verify the entry, and never `bl -C {repo}`, which stamps the primary checkout's head.
+- Leave unchecked any Definition of Done entry that requires an independent verifier pass or describes {base} after the merge. A separate verifier reruns every criterion after you stop, so do not run a verifier subagent.
+- Finish with `bl handoff {id} '<text>' --session {session}` naming the commits, the verification, and readiness or the exact blocker.
+- When all that remains needs a person, park the item per backlog-source-workflow's Human Handoff instead of asking in the pane.
+- Do not run `wt merge`, `wt remove`, `git push`, `gh pr create`, `hc kill`, `hc rm`, `bl done`, or `bl release`. Stop cleanly; the supervisor integrates and cleans up."""
+
+BL = ["bl"] if shutil.which("bl") else ["mise", "exec", "--", "bl"]
+WT = ["wt"] if shutil.which("wt") else ["mise", "exec", "worktrunk", "--", "wt"]
+STATE = Path(os.environ.get("SUPERVISE_STATE") or Path.home() / ".local/state")
+LEDGER = STATE / "backlog-supervise-ledger.json"
+HISTORY = STATE / "backlog-supervise-history.jsonl"
+VERDICT = re.compile(r"^Verify:\s*(PASS|FAIL|UNVERIFIED)\b.*?\b([0-9a-f]{7,40})\b")
+OUTCOMES = ["escalated", "blocked", "needs-human", "pr-open"]
+
+
+class Refusal(Exception):
+    def __init__(self, step: str, error: str, code: int = 1) -> None:
+        super().__init__(error)
+        self.step, self.error, self.code = step, error, code
+
+
+def run(args: list[str], cwd: Path, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(args, cwd=cwd, input=stdin, text=True, capture_output=True, check=False)
+
+
+def tail(done: subprocess.CompletedProcess[str]) -> str:
+    return (done.stdout + done.stderr).strip()[-3000:]
+
+
+def git(cwd: Path, *args: str, step: str = "git") -> str:
+    done = run(["git", *args], cwd)
+    if done.returncode:
+        raise Refusal(step, f"git {' '.join(args)}: {tail(done)}")
+    return done.stdout.strip()
+
+
+def bl(cwd: Path, *args: str, step: str) -> dict:
+    done = run([*BL, *args, "--json"], cwd)
+    try:
+        envelope = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        envelope = {}
+    if done.returncode or not envelope.get("ok"):
+        raise Refusal(step, f"bl {' '.join(args)}: {envelope.get('error') or tail(done)}")
+    return envelope.get("data") or {}
+
+
+def now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# Ledger
+
+
+@contextlib.contextmanager
+def ledger(write: bool = False) -> Iterator[dict]:
+    """The ledger under a lock; with write, whatever the caller leaves in it is saved."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    with LEDGER.with_name(f"{LEDGER.name}.lock").open("a+") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        data = json.loads(LEDGER.read_text(encoding="utf-8")) if LEDGER.exists() and LEDGER.stat().st_size else {}
+        yield data
+        if write:
+            scratch = LEDGER.with_name(f".{LEDGER.name}.{os.getpid()}")
+            scratch.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            os.replace(scratch, LEDGER)
+
+
+def entry_of(key: str) -> dict:
+    with ledger() as data:
+        return data.get(key) or {}
+
+
+def merge_entry(key: str, fields: dict) -> dict:
+    with ledger(write=True) as data:
+        data[key] = {**(data.get(key) or {}), **fields}
+        return data[key]
+
+
+def worked_entry(key: str) -> dict:
+    entry = entry_of(key)
+    missing = [field for field in ("worktree", "session") if not entry.get(field)]
+    if missing:
+        raise Refusal("ledger", f"the ledger entry for {key} lacks {', '.join(missing)}")
+    return entry
+
+
+def retire(repo: Path, key: str, entry: dict, outcome: str, proof: dict | None = None) -> None:
+    """Move a finished item's ledger entry to the history file."""
+    record = {
+        "item": key.rpartition("/")[2], "repo": str(repo), "kind": entry.get("kind"), "model": entry.get("model"),
+        "started_at": entry.get("started_at"), "finished_at": now(), "outcome": outcome,
+        "landed": entry.get("landed"), "verify_rounds": entry.get("verify_rounds", 0),
+        "nudges": entry.get("nudges", 0), "proof": proof,
+    }
+    STATE.mkdir(parents=True, exist_ok=True)
+    with HISTORY.open("a", encoding="utf-8") as history:
+        history.write(json.dumps(record) + "\n")
+    with ledger(write=True) as data:
+        data.pop(key, None)
+
+
+# Agents
+
+
+def start_agent(name: str, kind: str, tree: Path, labels: dict[str, str], options: list[str]) -> tuple[dict, str | None]:
+    """Start a named agent in tree; returns what Herdr reports and the model it was given."""
+    command = ["agent", name, "-k", kind, "-C", str(tree), *options]
+    for label, value in labels.items():
+        command += ["-l", f"{label}={value}"]
+    plan = run([*command, "--dry-run"], tree)
+    if plan.returncode:
+        raise Refusal("agent", tail(plan))
+    argv = json.loads(plan.stdout).get("argv") or []
+    model = argv[argv.index("--model") + 1] if "--model" in argv[:-1] else None
+    if not model and argv[:1] == ["pi"]:
+        with contextlib.suppress(OSError, KeyError, ValueError):
+            settings = json.loads((Path.home() / ".pi/agent/settings.json").read_text(encoding="utf-8"))
+            model = f"{settings['defaultProvider']}/{settings['defaultModel']}"
+    done = run(command, tree)
+    try:
+        started = json.loads(done.stdout.splitlines()[0])["result"]["agent"]
+    except (IndexError, KeyError, TypeError, json.JSONDecodeError):
+        started = None
+    if done.returncode or not started or not started.get("name"):
+        raise Refusal("agent", tail(done))
+    return started, model
+
+
+def launch_options(args: argparse.Namespace, tab: str, title: str, reuse_tab: bool) -> list[str]:
+    options = ["-t", tab, "-T", title]
+    options += ["--reuse-tab"] if reuse_tab else []
+    options += ["--preset", args.preset] if args.preset else []
+    options += ["--sandbox", args.sandbox] if args.sandbox else []
+    return options
+
+
+def worktree_for(repo: Path, branch: str) -> Path | None:
+    path = None
+    for line in git(repo, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = Path(line.removeprefix("worktree "))
+        elif line == f"branch refs/heads/{branch}":
+            return path
+    return None
+
+
+def launch(args: argparse.Namespace, repo: Path, key: str) -> dict:
+    if entry_of(key):
+        raise Refusal("ledger", f"{key} already has a ledger entry; retire it before launching again")
+    config = bl(repo, "config", step="source")
+    if not config.get("coordination"):
+        raise Refusal("source", "this bl source has no coordination configured, so there is no claim to hold")
+    source = args.source or next((s["id"] for s in config.get("sources") or [] if s.get("id")), None)
+    if not source:
+        raise Refusal("source", "name the backlog source with --source")
+    item = bl(repo, "show", args.id, step="item")["item"]
+    low = args.id.lower()
+    session = f"sup-{args.run}-{low}"
+
+    bl(repo, "claim", args.id, "--session", session, step="claim")
+    try:
+        if item.get("category") != "active":
+            bl(repo, "start", args.id, "--session", session, step="claim")
+        tree = worktree_for(repo, args.branch)
+        reused = tree is not None
+        if not tree:
+            created = run([*WT, "switch", "--create", args.branch, "--base", args.base, "--no-cd", "--format=json"], repo)
+            try:
+                tree = Path(json.loads(created.stdout)["path"])
+            except (KeyError, TypeError, json.JSONDecodeError):
+                raise Refusal("worktree", tail(created)) from None
+            if created.returncode:
+                raise Refusal("worktree", f"{tree} was created, but a hook failed:\n{tail(created)}")
+
+        prompt = WORKER_PROMPT.format(
+            source=source, id=args.id, session=session, worktree=tree, branch=args.branch, base=args.base, repo=repo
+        )
+        if args.note:
+            prompt += f"\n\n{args.note}"
+        tab = args.tab or low
+        labels = {"role": "worker", "bl": args.id, "repo": repo.name, "branch": args.branch, "run": args.run}
+        options = launch_options(args, tab, f"{args.id}: {item.get('title', '')[:60]}", args.reuse_tab)
+        options += ["-e", f"BL_SESSION={session}", "-e", f"WORKLEASE_SESSION_ID={session}", "-p", prompt]
+        worker, model = start_agent(low, args.kind, tree, labels, options)
+    except Refusal:
+        run([*BL, "release", args.id, "--session", session], repo)
+        raise
+
+    # Renews the lease until the worker's pane is gone, however long the supervisor is blocked.
+    subprocess.Popen(
+        [*BL, "-C", str(repo), "heartbeat", "--session", session, "--", "agent", "--wait-any", worker["name"], "--until", "absent"],
+        cwd=repo, env={**os.environ, "AGENT_POLL_INTERVAL": "5"}, start_new_session=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    entry = merge_entry(key, {
+        "item": args.id, "source": source, "repo": str(repo), "branch": args.branch, "base": args.base,
+        "worktree": str(tree), "run": args.run, "session": session, "kind": worker.get("agent") or args.kind,
+        "model": model, "live_name": worker["name"], "pane_id": worker.get("pane_id"), "tab": tab,
+        "started_at": now(), "phase": "working", "nudges": 0, "verify_rounds": 0, "jobs": [],
+    })
+    return {"ok": True, "item": args.id, "reused_worktree": reused, **entry}
+
+
+def verify(args: argparse.Namespace, repo: Path, key: str) -> dict:
+    entry = worked_entry(key)
+    tree = Path(entry["worktree"])
+    missing = [field for field in ("source", "branch", "tab") if not entry.get(field)]
+    if missing:
+        raise Refusal("ledger", f"the ledger entry for {key} lacks {', '.join(missing)}")
+    dirty = git(tree, "status", "--porcelain")
+    if dirty:
+        raise Refusal("worktree", f"worktree is dirty:\n{dirty[-1500:]}")
+    base = entry.get("base") or "main"
+    if not git(tree, "rev-list", "--max-count=1", f"{base}..HEAD"):
+        raise Refusal("worktree", f"no commits ahead of {base}")
+
+    labels = {
+        "role": "verifier", "bl": args.id, "repo": repo.name, "branch": entry["branch"], "run": entry.get("run") or "",
+    }
+    options = launch_options(args, entry["tab"], f"{args.id}: verify", True)
+    options += ["-p", f"/skill:backlog-verify {entry['source']} {args.id} --base {base}"]
+    verifier, model = start_agent(f"{args.id.lower()}-verify", args.kind or entry.get("kind") or "pi", tree, labels, options)
+    entry = merge_entry(key, {
+        "phase": "verifying", "verifier": verifier["name"], "verifier_pane": verifier.get("pane_id"),
+        "verifier_model": model, "verify_head": git(tree, "rev-parse", "--short", "HEAD"),
+        "verify_rounds": entry.get("verify_rounds", 0) + 1,
+    })
+    return {"ok": True, "item": args.id, **{field: entry[field] for field in ("verifier", "verifier_pane", "verify_head", "verify_rounds")}}
+
+
+# Verdicts and landing
+
+
+def patch_id(tree: Path, base: str, commit: str) -> str:
+    fork = git(tree, "merge-base", base, commit)
+    diff = git(tree, "diff", fork, commit)
+    done = run(["git", "patch-id", "--stable"], tree, stdin=diff)
+    return done.stdout.split()[0] if done.stdout.strip() else ""
+
+
+def verified(item: dict, tree: Path, base: str, parties: set[str]) -> tuple[str, str] | None:
+    """The newest verdict on HEAD's patch from a session that is not a party to the landing."""
+    head = git(tree, "rev-parse", "HEAD")
+    head_patch = patch_id(tree, base, head)
+    found = None
+    for session in sorted(item.get("sessions") or [], key=lambda entry: entry.get("lastSeen") or ""):
+        match = VERDICT.match((session.get("handoff") or "").strip())
+        if not match or session.get("id") in parties or session.get("claim"):
+            continue
+        commit = run(["git", "rev-parse", "--verify", "--quiet", f"{match.group(2)}^{{commit}}"], tree).stdout.strip()
+        if commit and (commit == head or patch_id(tree, base, commit) == head_patch):
+            found = (match.group(1), match.group(2))
+    return found
+
+
+def verdict(args: argparse.Namespace, repo: Path, key: str) -> dict:
+    entry = worked_entry(key)
+    tree = Path(entry["worktree"])
+    found = verified(bl(tree, "show", args.id, step="item"), tree, entry.get("base") or "main", {entry["session"]})
+    if not found:
+        raise Refusal("verify", "no independent Verify verdict names the patch at the worktree HEAD")
+    return {"ok": True, "item": args.id, "verdict": found[0], "sha": found[1], "head": git(tree, "rev-parse", "--short", "HEAD")}
+
+
+def ran_proofs(item: dict) -> list[tuple[str, int, dict]]:
+    return [
+        (kind, number, entry["proof"])
+        for kind in ("criteria", "dod")
+        for number, entry in enumerate(item.get(kind) or [], 1)
+        if (entry.get("proof") or {}).get("kind") == "ran"
+    ]
+
+
+def unchecked(item: dict) -> list[str]:
+    return [
+        f"{kind} {number}"
+        for kind in ("criteria", "dod")
+        for number, entry in enumerate(item.get(kind) or [], 1)
+        if not entry.get("checked")
+    ]
+
+
+def commit_backlog(repo: Path, paths: list[str], message: str) -> None:
+    if not run(["git", "status", "--porcelain", "--", *paths], repo).stdout.strip():
+        return
+    git(repo, "add", "--", *paths, step="backlog")
+    git(repo, "commit", "-q", "-m", message, "--", *paths, step="backlog")
+
+
+def finish(args: argparse.Namespace, repo: Path, key: str, entry: dict, backlog: list[str]) -> dict:
+    """Close out an item whose verified tip is already on the base branch."""
+    worker = entry["session"]
+    item = bl(repo, "show", args.id, step="done")
+    open_entries = unchecked(item)
+    if args.park:
+        bl(repo, "release", args.id, "--session", worker, step="release")
+        outcome = "needs-human"
+    elif open_entries:
+        outcome = "landed"
+    else:
+        bl(repo, "done", args.id, "--session", worker, "--if-version", item["item"]["version"], step="done")
+        outcome = "done"
+    commit_backlog(repo, backlog, f"docs(backlog): {'park' if args.park else 'close'} {args.id}")
+
+    proof = bl(repo, "proof", args.id, step="proof").get("summary")
+    if outcome != "landed":
+        retire(repo, key, entry, outcome, proof)
+    return {"ok": True, "item": args.id, "outcome": outcome, "landed": entry["landed"], "unchecked": open_entries, "proof": proof}
+
+
+def land(args: argparse.Namespace, repo: Path, key: str) -> dict:
+    entry = worked_entry(key)
+    tree, worker, base = Path(entry["worktree"]), entry["session"], entry.get("base") or "main"
+    if args.list:
+        item = bl(tree, "show", args.id, step="item")
+        return {"ok": True, "item": args.id, "commands": [proof["command"] for _, _, proof in ran_proofs(item)]}
+    if not args.session:
+        raise Refusal("session", "name your own session with --session")
+
+    sources = bl(repo, "config", step="primary").get("sources") or []
+    backlog = [source["path"] for source in sources if source.get("type") == "native" and source.get("path")]
+    if git(repo, "branch", "--show-current") != base:
+        raise Refusal("primary", f"primary checkout is not on {base}")
+    other = run(["git", "status", "--porcelain", "--", ".", *[f":(exclude){path}" for path in backlog]], repo).stdout
+    if other.strip():
+        raise Refusal("primary", f"primary checkout has changes outside the backlog:\n{other.strip()[-1500:]}")
+    landed = entry.get("landed")
+    if landed and not run(["git", "merge-base", "--is-ancestor", landed, base], repo).returncode:
+        return finish(args, repo, key, entry, backlog)
+
+    item = bl(tree, "show", args.id, step="item")
+    dirty = git(tree, "status", "--porcelain")
+    if dirty:
+        raise Refusal("worktree", f"worktree is dirty:\n{dirty[-1500:]}")
+    branch = git(tree, "branch", "--show-current")
+
+    found = verified(item, tree, base, {worker, args.session})
+    allowed = {"PASS", "UNVERIFIED"} if args.park else {"PASS"}
+    if item.get("criteria") or item.get("dod"):
+        if not found:
+            raise Refusal("verify", "no independent Verify verdict names the patch at the worktree HEAD")
+        if found[0] not in allowed:
+            raise Refusal("verify", f"verdict at {found[1]} is {found[0]}")
+
+    bl(repo, "claim", args.id, "--session", worker, step="claim")
+    commit_backlog(repo, backlog, "docs(backlog): record progress")
+    before = patch_id(tree, base, "HEAD")
+    if run(["git", "merge-base", "--is-ancestor", base, "HEAD"], tree).returncode:
+        rebase = run(["git", "rebase", base], tree)
+        if rebase.returncode:
+            conflicts = run(["git", "diff", "--name-only", "--diff-filter=U"], tree).stdout.split()
+            run(["git", "rebase", "--abort"], tree)
+            raise Refusal("rebase", f"conflicts in {conflicts or tail(rebase)}; the worker must rebase, then verify again", 2)
+    same_patch = before == patch_id(tree, base, "HEAD")
+
+    reproved = 0
+    for kind, number, proof in ran_proofs(bl(tree, "show", args.id, step="reprove")):
+        if proof.get("state") == "current":
+            continue
+        version = bl(tree, "show", args.id, step="reprove")["item"]["version"]
+        check = [*BL, "ac", args.id, "check", str(number), "--session", args.session, "--if-version", version, "--json"]
+        check += ["--dod"] if kind == "dod" else []
+        check += ["--evidence", proof["note"]] if proof.get("note") else []
+        done = run([*check, "--", *shlex.split(proof["command"])], tree)
+        if done.returncode:
+            raise Refusal("reprove", f"{kind} {number} failed on the rebased tip: {proof['command']}\n{tail(done)}")
+        reproved += 1
+    left = git(tree, "status", "--porcelain")
+    if left:
+        raise Refusal("worktree", f"the proof commands left the worktree dirty:\n{left[-1500:]}")
+
+    head = git(tree, "rev-parse", "HEAD")
+    merge = run([*WT, "merge", base, "--branch", branch, "--no-squash", "--no-ff", "--no-rebase", "--format=json"], repo)
+    if merge.returncode or run(["git", "merge-base", "--is-ancestor", head, base], repo).returncode:
+        raise Refusal("merge", tail(merge))
+
+    entry = merge_entry(key, {"phase": "landed", "landed": head[:12]})
+    return {**finish(args, repo, key, entry, backlog), "verdict": found, "same_patch": same_patch, "reproved": reproved}
+
+
+def locked_land(args: argparse.Namespace, repo: Path, key: str) -> dict:
+    git_dir = Path(git(repo, "rev-parse", "--absolute-git-dir", step="primary"))
+    with (git_dir / "supervise-land.lock").open("a+") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_SH if args.list else fcntl.LOCK_EX)
+        return land(args, repo, key)
+
+
+def retire_command(args: argparse.Namespace, repo: Path, key: str) -> dict:
+    entry = entry_of(key)
+    if not entry:
+        raise Refusal("ledger", f"no ledger entry for {key}")
+    retire(repo, key, entry, args.outcome)
+    return {"ok": True, "item": args.id, "outcome": args.outcome}
+
+
+def ledger_command(args: argparse.Namespace, repo: Path | None, key: str | None) -> dict | None:
+    if args.action == "dump":
+        with ledger() as data:
+            return data
+    if not key:
+        raise Refusal("ledger", f"ledger {args.action} needs REPO and ID")
+    if args.action == "get":
+        return entry_of(key) or None
+    try:
+        fields = json.loads(args.payload if args.payload is not None else sys.stdin.read())
+    except json.JSONDecodeError as error:
+        raise Refusal("ledger", f"invalid JSON: {error}") from None
+    if not isinstance(fields, dict):
+        raise Refusal("ledger", "the payload must be a JSON object")
+    return merge_entry(key, {"item": args.id, "repo": str(repo), **fields})
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="supervise")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def command(name: str, handler: object) -> argparse.ArgumentParser:
+        sub = commands.add_parser(name)
+        sub.set_defaults(handler=handler)
+        if name != "ledger":
+            sub.add_argument("repo")
+            sub.add_argument("id")
+        return sub
+
+    sub = command("launch", launch)
+    sub.add_argument("--run", required=True)
+    sub.add_argument("--branch", required=True)
+    sub.add_argument("--base", default="main")
+    sub.add_argument("--source")
+    sub.add_argument("--tab")
+    sub.add_argument("--reuse-tab", action="store_true")
+    sub.add_argument("--note")
+    for sub, kind in ((sub, "pi"), (command("verify", verify), None)):
+        sub.add_argument("--kind", default=kind, choices=["pi", "claude", "codex", "auto"])
+        sub.add_argument("--preset")
+        sub.add_argument("--sandbox")
+    command("verdict", verdict)
+    sub = command("land", locked_land)
+    sub.add_argument("--session")
+    sub.add_argument("--park", action="store_true")
+    sub.add_argument("--list", action="store_true")
+    command("retire", retire_command).add_argument("outcome", choices=OUTCOMES)
+    sub = command("ledger", ledger_command)
+    sub.add_argument("action", choices=["get", "merge", "dump"])
+    sub.add_argument("repo", nargs="?")
+    sub.add_argument("id", nargs="?")
+    sub.add_argument("--json", dest="payload")
+    args = parser.parse_args()
+
+    repo = Path(args.repo).resolve() if args.repo else None
+    if repo and not repo.is_dir():
+        parser.error(f"not a directory: {args.repo}")
+    key = f"{repo}/{args.id}" if repo and args.id else None
+    try:
+        result = args.handler(args, repo, key)
+    except Refusal as refusal:
+        print(json.dumps({"ok": False, "item": args.id, "step": refusal.step, "error": refusal.error}))
+        return refusal.code
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

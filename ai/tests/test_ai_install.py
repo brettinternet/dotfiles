@@ -760,21 +760,12 @@ class AiInstallTests(unittest.TestCase):
         )
         self.assertEqual("null", missing.stdout.strip())
 
-        for command, payload in (("set", {"phase": "verifying", "nudges": 1}), ("merge", {"phase": "landed"})):
-            subprocess.run(
-                ["ai/.bin/pr-loop-state", "babysit", command, "acme/app#1", "--json", json.dumps(payload)],
-                cwd=ROOT,
-                env=env,
-                check=True,
-            )
-        self.assertEqual({"phase": "landed", "nudges": 1}, json.loads(state_file.read_text())["acme/app#1"])
-
     def test_supervise_land_requires_an_independent_pass_on_the_patch(self) -> None:
         git_env = {
             **self.environment,
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
-            "PR_LOOP_STATE": str(self.home / "state/backlog-supervise-ledger.json"),
+            "SUPERVISE_STATE": str(self.home / "state"),
         }
         repo = self.home / "proj"
         tree = self.home / "item-tree"
@@ -809,17 +800,20 @@ class AiInstallTests(unittest.TestCase):
         )
         bl.chmod(0o755)
         git_env["PATH"] = f"{fake_bin}:{git_env['PATH']}"
-        subprocess.run(
-            ["ai/.bin/pr-loop-state", "supervise", "set", "proj/T-1", "--json",
-             json.dumps({"worktree": str(tree), "session": "worker"})],
-            cwd=ROOT, env=git_env, check=True,
+        for fields in ({"worktree": str(tree), "session": "worker", "nudges": 1}, {"phase": "verifying"}):
+            entry = subprocess.run(
+                ["ai/.bin/supervise", "ledger", "merge", str(repo), "T-1", "--json", json.dumps(fields)],
+                cwd=ROOT, env=git_env, text=True, capture_output=True, check=True,
+            )
+        self.assertLessEqual(
+            {"session": "worker", "nudges": 1, "phase": "verifying"}.items(), json.loads(entry.stdout).items()
         )
 
         def refused_at(sessions: list[dict[str, object]]) -> str:
             item = {"item": {"version": "v"}, "criteria": [{"text": "c", "checked": True}], "sessions": sessions}
             (self.home / "bl-show.json").write_text(json.dumps({"ok": True, "data": item}))
             done = subprocess.run(
-                ["ai/.bin/supervise-land", str(repo), "T-1", "--session", "sup"],
+                ["ai/.bin/supervise", "land", str(repo), "T-1", "--session", "sup"],
                 cwd=ROOT, env=git_env, text=True, capture_output=True, check=False,
             )
             self.assertNotEqual(0, done.returncode, done.stdout + done.stderr)
