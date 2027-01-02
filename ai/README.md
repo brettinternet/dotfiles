@@ -18,7 +18,7 @@ Selecting Pi installs the `dcg` destructive-command guard. Claude relies on `aut
 | `manifest.yaml` | models, launchers, per-profile model assignments |
 | `mcp.json` | shared user-scope MCP servers synced to Pi, Claude, and Codex |
 | `agents/<role>.md` | subagent prompts → `~/.{pi/agent,claude,codex}/agents/` |
-| `.agents/skills/`, `.agents/commands/` | skills (commands render as skills; Pi completes the options in `argument-hint`, so list fixed values as `[--flag a|b]`) |
+| `.agents/skills/`, `.agents/commands/` | skills (commands render as skills; Pi completes the options in `argument-hint`) |
 | `pi/`, `claude/` | harness config |
 | `project/` | project defaults (e.g. `.mcp.json`) |
 
