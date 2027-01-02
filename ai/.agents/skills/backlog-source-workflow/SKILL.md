@@ -23,6 +23,8 @@ When refining an item, preserve product intent and stable IDs. Record a bounded 
 
 When unblocking, investigate repository and provider evidence before asking the user. Preserve a blocker only for a real decision, external action, unavailable capability, or unresolved dependency. Record the answer or objective unblock condition where the next agent will find it.
 
+When you find work outside the item you are on (a defect seen in passing, a verifier's observation, a follow-up), create it in the source's `draft`/`backlog` status, never the ready status, and say what you saw and where (`bl new '<title>' --status draft`). Only the user promotes it, for example with `backlog-refine --promote`, so an unattended run never takes up work it generated.
+
 ## Human Handoff
 
 When all that remains on an item needs a person (a credential, an account or console action, an approval, a physical or production check, or a product decision), park it instead of blocking the run:

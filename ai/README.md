@@ -123,14 +123,14 @@ Keep `.env.local` out of `.worktreeinclude`, or every worktree inherits the prim
 
 | Command | Does |
 |---|---|
-| `supervise launch <repo> <ID> --run <run> --branch <branch>` | Claims the item, creates the worktree, starts the worker with the prompt in `WORKER_PROMPT`, and keeps its lease alive |
+| `supervise launch <repo> <ID> --run <run> --branch <branch>` | Claims the item, creates the worktree, starts the worker on `backlog-implement`, and keeps its lease alive |
 | `supervise verify <repo> <ID>` | Starts a fresh verifier in the worker's worktree and tab |
 | `supervise verdict <repo> <ID>` | Prints the verdict covering the worktree's `HEAD`; exits 1 until there is one |
 | `supervise land <repo> <ID> --session <its session>` | Merge mode: rebases, reruns the stale recorded proofs on the rebased tip, merges that tip unchanged, and marks the item done |
 | `supervise retire <repo> <ID> <outcome>` | Files an item that ended any other way |
 | `supervise ledger get\|merge\|dump` | Reads or updates the in-flight entries |
 
-`land` refuses unless a session other than the worker's and the supervisor's recorded `Verify: PASS` for the patch at the worktree's `HEAD`. Edit `WORKER_PROMPT` at the top of `ai/.bin/supervise` to change what every worker is told.
+`land` refuses unless a session other than the worker's and the supervisor's recorded `Verify: PASS` for the patch at the worktree's `HEAD`. What a supervised worker may do is the **Supervised run** part of `backlog-implement`; `supervise launch` adds only the run's session, worktree, and branch.
 
 | File in `~/.local/state` | Holds |
 |---|---|

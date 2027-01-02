@@ -18,7 +18,8 @@ command prints one JSON object; a refusal exits 1 and names its step.
 
 launch  Claims ID under the session `sup-<RUN>-<id>`, creates the BRANCH
         worktree (or reuses the one that exists), starts a worker there with
-        that session in its environment and WORKER_PROMPT below, keeps the
+        that session in its environment and WORKER_PROMPT below (the rules a
+        supervised worker follows are in backlog-implement), keeps the
         lease alive for as long as the worker's pane lives, and writes the
         ledger entry. A failure after the claim releases it.
 verify  Starts a fresh verifier in the worker's worktree and tab, and counts
@@ -63,18 +64,14 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+# Only this run's facts. What a supervised worker may and may not do is the
+# "Supervised run" part of ai/.agents/commands/backlog-implement.md.
 WORKER_PROMPT = """\
 /skill:backlog-implement {source} {id}
 
-Supervised run. {id} is already claimed under --session {session} in {worktree} on branch {branch} (base {base}).
-- Stay inside {worktree}.
-- Prefer the repository's test runners and task targets over inline `bun -e` or `python -c` probes, which trigger dcg-guard.
-- Run focused checks and one review pass, then commit clean changes on {branch}.
-- From {worktree}, record every acceptance criterion and Definition of Done entry with `bl ac {id} check <N> [--dod] --session {session} -- COMMAND`, so bl runs the check and stamps this worktree's head. Use plain `--evidence` only when no command can verify the entry, and never `bl -C {repo}`, which stamps the primary checkout's head.
-- Leave unchecked any Definition of Done entry that requires an independent verifier pass or describes {base} after the merge. A separate verifier reruns every criterion after you stop, so do not run a verifier subagent.
-- Finish with `bl handoff {id} '<text>' --session {session}` naming the commits, the verification, and readiness or the exact blocker.
-- When all that remains needs a person, park the item per backlog-source-workflow's Human Handoff instead of asking in the pane.
-- Do not run `wt merge`, `wt remove`, `git push`, `gh pr create`, `hc kill`, `hc rm`, `bl done`, or `bl release`. Stop cleanly; the supervisor integrates and cleans up."""
+Supervised run: backlog-supervise verifies, integrates, completes, and cleans up after you stop.
+- {id} is already claimed under session {session}. Pass `--session {session}` to every `bl` write.
+- Work only in {worktree}, on branch {branch} (base {base}). The primary checkout is {repo}."""
 
 BL = ["bl"] if shutil.which("bl") else ["mise", "exec", "--", "bl"]
 WT = ["wt"] if shutil.which("wt") else ["mise", "exec", "worktrunk", "--", "wt"]
